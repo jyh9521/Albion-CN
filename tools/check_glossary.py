@@ -38,7 +38,7 @@ def check_tables(terms, words):
     for row in terms:
         kind, en, zh = row["type"], row["en"], row["zh"]
         # 带备注的人名只见于正文，不写入 16 字节的姓名字段。
-        in_name_field = not row["note"] and en != "Cingetorix"
+        in_name_field = not row["note"]
         if kind in LIMITS and in_name_field and len(zh.encode("gbk")) > LIMITS[kind]:
             problems.append(f"{kind}名过长：{en} → {zh}")
         if en in by_en and by_en[en] != zh and kind != "概念":

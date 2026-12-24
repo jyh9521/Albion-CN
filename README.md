@@ -6,6 +6,7 @@
 
 - 游戏数据来自玩家自己的 GOG 版光盘映像 `game.gog`，仓库不含原版文件和完整英文文本。
 - 文本由 `tools/extract.py` 读出，译名统一取自 [`locales/zh-CN/glossary.tsv`](locales/zh-CN/glossary.tsv) 和 [`locales/zh-CN/keywords.tsv`](locales/zh-CN/keywords.tsv)，写法见 [`locales/zh-CN/STYLE.md`](locales/zh-CN/STYLE.md)。
+- 译文在 [`locales/zh-CN/strings.json`](locales/zh-CN/strings.json)，只存原文指纹和译文。同一句原文在游戏里出现多处时共用一条。
 - 程序基于 [M-HT/SR](https://github.com/M-HT/SR) 的 x86 静态重编译版本，增加双字节文字和高分辨率字形显示。
 
 ## 进度
@@ -14,7 +15,7 @@
 | --- | --- |
 | 文本提取 | 完成 |
 | 名词表、关键词表 | 初稿完成 |
-| 剧情与界面翻译 | 未开始 |
+| 剧情与界面翻译 | 初译完成，待校对和进游戏核对 |
 | 中文字体与显示 | 离线小样完成，未进游戏验证 |
 | 关键词中文、英文输入 | 代码完成，未进游戏验证 |
 | 图片文字 | 未开始 |
@@ -44,4 +45,5 @@ python tools/bake_font.py --body LXGWWenKaiGB-Medium.ttf --tech fusion-pixel-12p
 ```
 python tools/extract.py --game "C:\Program Files\GOG Galaxy\Games\Albion"
 python tools/check_glossary.py --libs original/cd/XLDLIBS
+python tools/check_catalog.py --libs original/cd/XLDLIBS
 ```
