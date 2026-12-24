@@ -1,8 +1,9 @@
 """从自己的 GOG 版生成一个可以直接运行的中文版文件夹，不改动 GOG 原目录。
 
-用法：python tools/build.py --game <GOG 游戏目录> --runtime <程序文件目录> --out <输出目录>
+用法：python tools/build.py --game <GOG 游戏目录> --runtime <程序文件目录> --out <输出目录> [--art <重绘图片目录>]
 
 程序文件目录放 SR-Main.exe、Albion.cfg、cnfont.dat 和运行库。输出目录里的存档不会被覆盖。
+重绘图片目录由 tools/draw_art.py 生成，不给就保留英文图片和动画。
 """
 import argparse
 import hashlib
@@ -26,6 +27,7 @@ def main():
     parser.add_argument("--game", type=Path, required=True)
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--art", type=Path)
     args = parser.parse_args()
     manifest = json.loads((ROOT / "inputs.json").read_text("utf-8"))
     out = args.out
@@ -51,6 +53,14 @@ def main():
     changed = writer.build(lambda path: files["XLDLIBS/" + path])
     payload = {f"{CD}/{name}": data for name, data in files.items()}
     payload.update({f"{CD}/XLDLIBS/{name}": data for name, data in changed.items()})
+    drawn = sorted(path for path in args.art.rglob("*") if path.is_file()) if args.art else []
+    for path in drawn:
+        name = path.relative_to(args.art).as_posix()
+        if name not in files:
+            sys.exit(f"{path} 不是光盘里的文件")
+        payload[f"{CD}/{name}"] = path.read_bytes()
+        if name.startswith("XLDLIBS/"):
+            changed[name[len("XLDLIBS/"):]] = path.read_bytes()
     local = args.game / "XLDLIBS"
     for path in local.rglob("*"):
         if path.is_file() and "CURRENT" not in path.parts:
@@ -80,7 +90,7 @@ def main():
             (out / path.name).write_text(text, "latin1", newline="\r\n")
         else:
             shutil.copyfile(path, out / path.name)
-    print(f"{out}：写入 {len(payload)} 个数据文件，其中 {len(changed)} 个含译文")
+    print(f"{out}：写入 {len(payload)} 个数据文件，其中译文和图片改动 {len(changed) + sum(not p.relative_to(args.art).as_posix().startswith('XLDLIBS/') for p in drawn)} 个")
 
 
 if __name__ == "__main__":

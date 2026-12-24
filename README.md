@@ -19,7 +19,7 @@
 | 中文字体与显示 | 离线小样完成，未进游戏验证 |
 | 关键词中文、英文输入 | 代码完成，未进游戏验证 |
 | 数据打包 | 完成，写入后读回一致，未进游戏验证 |
-| 图片文字 | 清点完成，重绘未开始 |
+| 图片文字 | 重绘完成，视频已用程序自带的解码代码检查，未进游戏验证 |
 
 ## 字体
 
@@ -27,6 +27,10 @@
 | --- | --- | --- | --- |
 | 正文体（带明暗的细体） | 对话、物品、菜单 | [霞鹜文楷 GB](https://github.com/lxgw/LxgwWenkaiGB) Medium | OFL 1.1 |
 | 终端体（粗衬线等宽点阵） | 多伦多号终端 | [缝合像素字体](https://github.com/TakWolf/fusion-pixel-font) 12px 等宽 | OFL 1.1 |
+| 片头对话框的金色点阵 | 片头结尾 | 缝合像素字体 12px 等宽，按原字的明暗上色 | OFL 1.1 |
+| 安色尔体 | 片尾石牌上的职务 | 霞鹜文楷 GB Medium | OFL 1.1 |
+| 宽笔手写体 | 结局“剧终” | [马善政毛笔楷书](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | OFL 1.1 |
+| 藤蔓标题 | 主菜单、片头、片尾 | 手工绘制的字形，见 `src/art/title_glyphs.py` | 本项目 |
 
 终端体的西文和数字保留原版点阵。
 
@@ -54,19 +58,25 @@ python tools/check_catalog.py --libs original/cd/XLDLIBS
 程序文件目录里放 `SR-Main.exe`、`cnfont.dat`，以及 SR 官方 Windows 版的 `Albion.cfg` 和全部 DLL：
 
 ```
-python tools/build.py --game "C:\Program Files\GOG Galaxy\Games\Albion" --runtime <程序文件目录> --out dist/Albion-CN
+python tools/draw_art.py --game "C:\Program Files\GOG Galaxy\Games\Albion" --fonts <字体目录> --out work/art
+python tools/build.py --game "C:\Program Files\GOG Galaxy\Games\Albion" --runtime <程序文件目录> --out dist/Albion-CN --art work/art
 python tests/test_build.py --libs original/cd/XLDLIBS
+python tests/test_art.py --cd original/cd --art work/art --player <play_video.exe>
 ```
+
+`draw_art.py` 需要 ffmpeg 和 Python 的 numpy、opencv-python、Pillow，约两分钟。`play_video.exe` 由 `tests/play_video.c` 和 SR 的 `smack.c` 编译得到。
 
 生成的是独立文件夹，不改动 GOG 原目录。进游戏后按 [`docs/TESTING.md`](docs/TESTING.md) 逐项核对。
 
-## 图片文字清点
+## 图片文字
 
-3D 墙面、装饰和物件，2D 地图块，物品图标，战斗背景和自动地图图标里没有需要翻译的文字，飞船地面和货箱上只有数字。需要重绘的有四处：
+3D 墙面、装饰和物件，2D 地图块，物品图标，战斗背景和自动地图图标里没有需要翻译的文字，飞船地面和货箱上只有数字。需要重绘的有四处，都由程序从玩家自己的文件生成，仓库不含图片：
 
-| 位置 | 内容 |
-| --- | --- |
-| `PICTURE0.XLD` 19 至 26 号、片头、片尾 | “ALBION”藤蔓标题 |
-| `FLICS0.XLD` 18 号 | 毛笔字“The End” |
-| `INTRO.SMK` 结尾 | 对话框里的一句台词 |
-| `CREDITS.SMK` | 石牌上的职务，人名保留原文 |
+| 位置 | 内容 | 做法 |
+| --- | --- | --- |
+| `PICTURE0.XLD` 19 至 26 号、片头、片尾 | “ALBION”藤蔓标题 | 八张特写拼成高清原图，擦掉字母并补全眼睛和树影，再用原字母里的森林纹理画“阿尔比恩”，补上高光和白色辉光 |
+| `FLICS0.XLD` 18 号 | 毛笔字“The End” | 换成“剧终”，逐帧沿用原来的淡入亮度 |
+| `INTRO.SMK` 结尾 | 对话框里的一句台词 | 用开框前的画面还原字下的场景，再写中文 |
+| `CREDITS.SMK` | 石牌上的职务 | 从十七块石牌取出没有字的石面，写上中文职务，人名保留原文 |
+
+片头标题上的红光、水球光效和移动轨迹保持原样，只替换标题本身。视频的调色板和声音数据不变。
