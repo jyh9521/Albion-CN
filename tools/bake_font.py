@@ -1,6 +1,6 @@
 """把开源字体烘焙成游戏使用的 cnfont.dat。
 
-用法：python tools/bake_font.py --body 霞鹜文楷.ttf --tech 缝合像素.ttf --out cnfont.dat [--texts 目录]
+用法：python tools/bake_font.py --body 霞鹜文楷.ttf --tech 缝合像素.ttf --out cnfont.dat
 
 正文体用霞鹜文楷，终端体用缝合像素 12px 等宽。大字号只收 GB2312 一级字、符号和译文用到的字。
 终端体的西文和数字保留原版点阵，不收进字库。
@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from albion import encoding  # noqa: E402
+from albion import catalog, encoding  # noqa: E402
 
 SCALE = 4
 MAGIC = 0x314E4341
@@ -38,6 +38,13 @@ def cjk(font, char, size, pixel):
         draw.fontmode = "1"
     ascent, descent = font.getmetrics()
     draw.text(((size - font.size) // 2, (size - ascent - descent) // 2), char, font=font, fill=255)
+    if char in "“‘·":  # 字体按比例宽度设计，这里放进全角格：前引号靠右，间隔号居中
+        box = image.getbbox()
+        width = box[2] - box[0]
+        x = (size - width) // 2 if char == "·" else size - box[0] - width
+        moved = Image.new("L", (size, size))
+        moved.paste(image.crop(box), (x, box[1]))
+        return moved
     return image
 
 
@@ -64,19 +71,15 @@ def main():
     ap.add_argument("--body", required=True)
     ap.add_argument("--tech", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--texts", default=str(ROOT / "locales/zh-CN"))
     args = ap.parse_args()
 
-    used = set()
-    for path in Path(args.texts).rglob("*"):
-        if path.suffix in (".tsv", ".json", ".txt"):
-            used |= {c for c in path.read_text("utf8") if ord(c) > 0x7F}
+    used = catalog.characters()
     from fontTools.ttLib import TTFont
     covered = set(TTFont(args.body).getBestCmap())
     missing = sorted(c for c in used if ord(c) not in covered)
     if missing:
         print("字体缺字：", "".join(missing))
-    slots = encoding.table("".join(used))
+    slots = encoding.table(used)
 
     offsets = [[[0] * encoding.SLOTS for _ in range(2)] for _ in range(2)]
     west = [[[0] * 256 for _ in range(3)] for _ in range(2)]

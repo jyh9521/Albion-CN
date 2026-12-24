@@ -62,4 +62,8 @@ SYSTEXT = re.compile(rb"\[(\d+):([^\r\n]*)\]")
 
 
 def read_systexts(data):
-    return {int(m[1]): m[2] for m in SYSTEXT.finditer(data)}
+    """758 号在原版里写了两次，第二次是空的，取有内容的一次。"""
+    out = {}
+    for m in SYSTEXT.finditer(data):
+        out[int(m[1])] = m[2] if m[2].strip() else out.get(int(m[1]), m[2])
+    return out
