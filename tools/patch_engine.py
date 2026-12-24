@@ -1,0 +1,412 @@
+"""给本地的 SR 源码接入中文文字模块。
+
+用法：python tools/patch_engine.py <SR 源码目录>
+
+C 源码的改动以仓库里的原始提交为底稿，汇编改动以首次运行时备份的 seg01.inc.orig 为底稿，
+所以可以反复运行。生成的汇编来自游戏主程序，只留在本地，不进入仓库。
+"""
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SUB = "games/Albion/SR-Main"
+BOM = b"\xef\xbb\xbf"
+
+C_PATCHES = {
+"Albion-BBOPM.c": [
+('#include "Albion-BBOPM.h"\n', '#include "Albion-BBOPM.h"\n#include "cn_text.h"\n'),
+('    pixel_map->stride = width * bytes_per_pixel;\n',
+ '    pixel_map->stride = width * bytes_per_pixel;\n    if (bytes_per_pixel == 1) CN_NewSurface(pixel_map->buffer, width, height);\n'),
+('            BASEMEM_Free(pixel_map->buffer);\n',
+ '            CN_DeleteSurface(pixel_map->buffer, pixel_map->size);\n            BASEMEM_Free(pixel_map->buffer);\n'),
+('    if (src_pixel_map->flags & BBOPM_TRANSPARENCY)\n    {\n        ASM_CopyRect',
+ '    CN_CopyBegin(src, src_pixel_map->stride, dst, dst_pixel_map->stride, src_width, src_height);\n\n'
+ '    if (src_pixel_map->flags & BBOPM_TRANSPARENCY)\n    {\n        ASM_CopyRect'),
+('src_pixel_map->stride - src_width, dst_pixel_map->stride - src_width, src_width, src_height);\n    }\n    dst_pixel_map->flags',
+ 'src_pixel_map->stride - src_width, dst_pixel_map->stride - src_width, src_width, src_height);\n    }\n    CN_CopyEnd();\n    dst_pixel_map->flags'),
+],
+"Game_thread.c": [
+('#include "display.h"\n', '#include "display.h"\n#include "cn_text.h"\n'),
+('int Game_FlipThread(',
+ 'uint32_t CN_Layer[CN_LAYER_WIDTH * CN_LAYER_HEIGHT];\nint CN_TextVisible;\nstatic uint8_t CN_Screen[360 * 240];\n\nint Game_FlipThread('),
+('        if (Game_AdvancedScaling)\n        {\n            Display_Adv',
+ '        CN_TextVisible = CN_Compose(&(Game_FrameBuffer[Game_DisplayStart * 360]), CN_Screen, CN_Layer, CN_GetPalette());\n\n'
+ '        if (Game_AdvancedScaling)\n        {\n            Display_Adv'),
+('Display_Advanced_Flip_Procedure(&(Game_FrameBuffer[Game_DisplayStart * 360])', 'Display_Advanced_Flip_Procedure(CN_Screen'),
+('Display_Flip_Procedure(&(Game_FrameBuffer[Game_DisplayStart * 360])', 'Display_Flip_Procedure(CN_Screen'),
+],
+"display/pc.c": [
+('void Cleanup_Display(void)\n{\n}', 'void Cleanup_Display(void)\n{\n}\n\nconst uint32_t *CN_GetPalette(void)\n{\n    return &Game_Palette[0].pix;\n}'),
+],
+"main.c": [
+('#include "input.h"\n', '''#include "input.h"
+#include "cn_text.h"
+
+static SDL_Texture *CN_Texture;
+static int CN_Composing;
+extern uint32_t CN_Layer[];
+extern int CN_TextVisible;
+'''),
+('static void Game_Display_Destroy(int post)\n{\n', '''static void Game_Display_Destroy(int post)
+{
+    if (CN_Texture != NULL)
+    {
+        SDL_DestroyTexture(CN_Texture);
+        CN_Texture = NULL;
+    }
+
+'''),
+('static void Game_Event_Loop(void)\n{', '''/* 把高分辨率文字叠在游戏画面上 */
+static void CN_DrawLayer(void)
+{
+    if (!CN_TextVisible) return;
+    if (CN_Texture == NULL)
+    {
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+        CN_Texture = SDL_CreateTexture(Game_Renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, CN_LAYER_WIDTH, CN_LAYER_HEIGHT);
+        if (CN_Texture == NULL) return;
+        SDL_SetTextureBlendMode(CN_Texture, SDL_BLENDMODE_BLEND);
+    }
+    SDL_UpdateTexture(CN_Texture, NULL, CN_Layer, CN_LAYER_WIDTH * 4);
+    SDL_RenderCopy(Game_Renderer, CN_Texture, NULL, NULL);
+}
+
+/* 输入窗口打开时文字由输入法送来，对应的按键不再交给游戏 */
+static int CN_FilterKey(const SDL_KeyboardEvent *key)
+{
+    SDL_Keycode sym = key->keysym.sym;
+
+    if (!Game_InEnteringText || key->type != SDL_KEYDOWN) return 0;
+    if (CN_Composing) return 1;
+    if (key->keysym.mod & (KMOD_CTRL | KMOD_ALT)) return 0;
+    if (sym >= 0x20 && sym < 0x7f) return 1;
+    if (sym >= SDLK_KP_DIVIDE && sym <= SDLK_KP_PLUS) return 1;
+    return sym >= SDLK_KP_1 && sym <= SDLK_KP_PERIOD && (key->keysym.mod & KMOD_NUM);
+}
+
+static void CN_UpdateInput(void)
+{
+    static uint32_t active = 2;
+    uint32_t wanted = Game_InEnteringText ? 1 : 0;
+
+    if (Game_Window == NULL || wanted == active) return;
+    active = wanted;
+    CN_Composing = 0;
+    if (wanted) SDL_StartTextInput();
+    else SDL_StopTextInput();
+}
+
+static void Game_Event_Loop(void)
+{'''),
+('        NumEvents = SDL_PeepEvents(', '        CN_UpdateInput();\n        NumEvents = SDL_PeepEvents('),
+('            case SDL_KEYDOWN:\n            case SDL_KEYUP:\n                if (!event', '''            case SDL_TEXTEDITING:
+                CN_Composing = event.edit.text[0] != 0;
+                break;
+            case SDL_TEXTINPUT:
+                CN_Composing = 0;
+                if (Game_InEnteringText && !VK_Visible && ((Game_KQueueWrite + 1) & (GAME_KQUEUE_LENGTH - 1)) != Game_KQueueRead)
+                {
+                    Game_EventKQueue[Game_KQueueWrite] = event;
+                    Game_KQueueWrite = (Game_KQueueWrite + 1) & (GAME_KQUEUE_LENGTH - 1);
+                }
+                break;
+            case SDL_KEYDOWN:
+            case SDL_KEYUP:
+                if (!VK_Visible && CN_FilterKey(&event.key)) break;
+                if (!event'''),
+('                            VirtualKeyboard_Draw();\n', '                            CN_DrawLayer();\n                            VirtualKeyboard_Draw();\n'),
+('    if ( SDL_Init (SDL_INIT_VIDEO) != 0 )', '    SDL_SetHint("SDL_IME_SHOW_UI", "1");\n    if ( SDL_Init (SDL_INIT_VIDEO) != 0 )'),
+('    Game_BuildRTable();\n\n    if ((sizeof', '''    if (!CN_Init())
+    {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Albion", "cnfont.dat is missing or damaged", NULL);
+        Game_Cleanup();
+        return -7;
+    }
+
+    Game_BuildRTable();
+
+    if ((sizeof'''),
+],
+"Albion-proc-events.c": [
+('#include "input.h"\n', '#include "input.h"\n#include "cn_text.h"\n'),
+('        switch(cevent->type)\n        {\n            case SDL_KEYDOWN:', '''        switch(cevent->type)
+        {
+            case SDL_TEXTINPUT:
+                {
+                    uint8_t text[64];
+                    int i, count = CN_FromUTF8(cevent->text.text, text, sizeof(text));
+
+                    for (i = 0; i < count; i++)
+                    {
+                        if (((Game_KBufferWrite + 1) & (GAME_KBUFFER_LENGTH - 1)) == Game_KBufferRead) break;
+                        Game_KBuffer[Game_KBufferWrite] = text[i];
+                        Game_KBufferWrite = (Game_KBufferWrite + 1) & (GAME_KBUFFER_LENGTH - 1);
+                    }
+                }
+                break;
+            case SDL_KEYDOWN:'''),
+],
+}
+
+
+def double_byte(char, ptr, skip):
+    """判断 [ebp-char] 和 [ptr] 是否组成双字节字符，不是则跳到 skip。"""
+    return f"""cmp byte [ebp-{char}], 0xa1
+jb near {skip}
+mov eax, [ebp-{ptr}]
+cmp byte [eax], 0xa1
+jb near {skip}
+"""
+
+
+def printer(label, char, ptr, opm, y, font, marks, tail):
+    skip = f"cn_single_{label}"
+    return f"""{double_byte(char, ptr, skip)}xor ecx, ecx
+mov cx, [loc_199972]
+push ecx
+xor ecx, ecx
+mov cx, [loc_199970]
+push ecx
+xor ecx, ecx
+mov cl, [eax]
+push ecx
+xor ecx, ecx
+mov cl, [ebp-{char}]
+push ecx
+push dword [ebp-{font}]
+movsx ecx, word [ebp-{y}]
+push ecx
+mov ecx, [loc_19997E]
+sar ecx, 0x10
+push ecx
+push dword [ebp-{opm}]
+call CN_Char
+add esp, 32
+inc dword [ebp-{ptr}]
+add [loc_199980], ax
+mov byte [ebp-{marks[0]}], 0xff
+mov byte [ebp-{marks[1]}], 0xff
+jmp {tail}
+{skip}:
+"""
+
+
+def advance(label, char, ptr, font, marks, action):
+    skip = f"cn_single_{label}"
+    return f"""{double_byte(char, ptr, skip)}inc dword [ebp-{ptr}]
+push dword [ebp-{font}]
+call CN_Advance
+add esp, 4
+mov byte [ebp-{marks[0]}], 0xff
+mov byte [ebp-{marks[1]}], 0xff
+{action}{skip}:
+"""
+
+
+def add_width(tail):
+    return f"add [loc_199980], ax\njmp {tail}\n"
+
+
+WRAP = """dec eax
+add [loc_199980], ax
+mov edx, [loc_19997E]
+sar edx, 0x10
+xor eax, eax
+mov ax, [loc_199984]
+cmp edx, eax
+jge near loc_96EDB
+inc word [loc_199980]
+jmp loc_96D2C
+"""
+
+# 标签后插入的代码
+INSERTS = {
+"loc_9308F": printer("9308F", "0x8", "0x1c", "0x28", "0x14", "0x24", ("0x4", "0xc"), "loc_931A3"),
+"loc_936BA": printer("936BA", "0x8", "0x1c", "0x28", "0x14", "0x24", ("0x4", "0xc"), "loc_937CE"),
+"loc_9389A": printer("9389A", "0x8", "0x20", "0x2c", "0x18", "0x28", ("0x4", "0xc"), "loc_939D7"),
+"loc_94020": advance("94020", "0xc", "0x20", "0x1c", ("0x8", "0x10"), add_width("loc_93FD0")),
+"loc_94205": advance("94205", "0x8", "0x28", "0x1c", ("0x4", "0xc"), add_width("loc_9419E")),
+"loc_96DC3": advance("96DC3", "0xc", "0x20", "0x1c", ("0x8", "0x10"), WRAP),
+"loc_9732D": advance("9732D", "0x10", "0x38", "0x30", ("0xc", "0x4"),
+                     "add [loc_19997E], ax\n" + add_width("loc_97453")),
+"loc_96B7A": """push dword [ebp-0x8]
+push dword loc_196E9C
+call CN_Break
+add esp, 8
+test eax, eax
+jz near cn_no_break
+mov [ebp-0x18], eax
+jmp loc_96BC0
+cn_no_break:
+""",
+# 关键词：输入英文原词也能对应到中文
+"loc_44298": """push ecx
+push edx
+push eax
+call CN_Alias
+add esp, 4
+pop edx
+pop ecx
+""",
+# 输入框：退格删掉整个汉字，汉字放不下时不留半个
+"loc_7C4CF": """xor eax, eax
+mov al, [ebp-0x8]
+push eax
+push dword [ebp-0x10]
+call CN_InputFits
+add esp, 8
+test eax, eax
+jz near loc_7C591
+""",
+}
+
+BACKSPACE = """mov eax, [ebp-0x10]
+push eax
+call CN_Backspace
+add esp, 4
+"""
+
+# 原版字形画完后也记录下来，供高分辨率文字层使用
+DRAW = """cn_draw_glyph:
+push eax
+push edx
+push ebx
+push ecx
+movzx esi, word [esp+0x1c]
+push esi
+movzx esi, word [esp+0x1c]
+push esi
+movzx esi, word [esp+0x1c]
+push esi
+push ecx
+push ebx
+push edx
+push eax
+call CN_GlyphBegin
+add esp, 28
+pop ecx
+pop ebx
+pop edx
+pop eax
+push dword [esp+0xc]
+push dword [esp+0xc]
+push dword [esp+0xc]
+call dword near [ecx+0x22]
+call CN_GlyphEnd
+ret 0xc
+
+"""
+
+NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits"]
+SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
+LINE_GAP = 3
+TEST = ["loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7",
+        "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
+DATA = ["loc_13F691", "loc_13F782", "loc_1892A8"]
+
+
+def replace_once(text, old, new, where):
+    if text.count(old) != 1:
+        raise SystemExit(f"{where}：找到 {text.count(old)} 处，应为 1 处：{old[:70]!r}")
+    return text.replace(old, new)
+
+
+def patch_c(sr):
+    for name, pairs in C_PATCHES.items():
+        text = subprocess.run(["git", "-C", str(sr), "show", f"HEAD:{SUB}/{name}"],
+                              capture_output=True, check=True).stdout.decode("latin1").replace("\r\n", "\n")
+        for old, new in pairs:
+            text = replace_once(text, old.encode().decode("latin1"), new.encode().decode("latin1"), name)
+        data = text.encode("latin1")
+        (sr / SUB / name).write_bytes(data if data.isascii() else BOM + data)
+
+
+def original(path):
+    backup = path.with_name(path.name + ".orig")
+    if not backup.exists():
+        shutil.copyfile(path, backup)
+    return backup.read_text("latin1").replace("\r\n", "\n")
+
+
+def patch_asm(folder):
+    lines = original(folder / "seg01.inc").split("\n")
+    where = {line[:-1]: i for i, line in enumerate(lines) if line.endswith(":")}
+    edits, near = {}, set()
+    for label, code in INSERTS.items():
+        i = where[label]
+        # 入口在栈检查之前插入，其余在标签之后
+        edits[i] = lines[i] + "\n" + code.rstrip("\n")
+        near.update(range(i - 500, i + 500))
+
+    # 两处按字节退格：退格键，以及文字超出输入框宽度时
+    start, stop = where["loc_7C471"], where["loc_7C591"]
+    drops = [i for i in range(start, stop) if lines[i] == "dec word [eax+0x20]"]
+    if len(drops) != 2:
+        raise SystemExit(f"输入框：找到 {len(drops)} 处退格，应为 2 处")
+    for i in drops:
+        edits[i] = BACKSPACE.rstrip("\n")
+        near.update(range(i - 200, i + 200))
+
+    draws = [i for i, line in enumerate(lines) if line == "call dword near [esi+0x22]"]
+    if len(draws) != 3:
+        raise SystemExit(f"字形绘制：找到 {len(draws)} 处，应为 3 处")
+    for i in draws:
+        edits[i] = "call cn_draw_glyph"
+
+    short = re.compile(r"^(j(?!ecxz|cxz)\w+) short ")
+    out = []
+    for i, line in enumerate(lines):
+        if i in edits:
+            line = edits[i]
+        elif i in near:
+            line = short.sub(lambda m: "jmp " if m[1] == "jmp" else m[1] + " near ", line)
+        out.append(line)
+    head = where["loc_9308F"]
+    while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
+        head -= 1
+    out[head] = DRAW + out[head]
+    (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
+
+    data = {}
+    for seg in ("seg07.inc", "seg09.inc"):
+        data[seg] = original(folder / seg)
+    # 8 点高的四种字体行距由 1 点改为 3 点，给汉字留出行间空隙
+    for name in SMALL_FONTS:
+        head, tail = data["seg07.inc"].split(f"\n{name}:\n")
+        rows = tail.split("\n", 9)
+        if rows[8] != "db 1":
+            raise SystemExit(f"{name}：行距应为 db 1，实际是 {rows[8]}")
+        rows[8] = f"db {LINE_GAP}"
+        data["seg07.inc"] = head + f"\n{name}:\n" + "\n".join(rows)
+    for name in DATA:
+        seg = next(s for s, t in data.items() if f"\n{name}:\n" in t)
+        data[seg] = replace_once(data[seg], f"\n{name}:\n", f"\n{name}:\n_{name}:\n", seg)
+    for seg, text in data.items():
+        (folder / seg).write_text(text, "latin1", newline="\n")
+
+    main = original(folder / "Albion-main.asm")
+    block = "%ifidn __OUTPUT_FORMAT__, win32\n" + "".join(f"%define {n} _{n}\n" for n in NAMES) + "%endif\n"
+    block += "".join(f"extern {n}\n" for n in NAMES) + "".join(f"global _{n}\nglobal {n}\n" for n in DATA)
+    # 离线检查用到的入口，只在带 CN_TEST 编译时导出
+    block += "%ifdef CN_TEST\n" + "".join(f"%define {n} _{n}\nglobal {n}\n" for n in TEST) + "%endif\n"
+    main = replace_once(main, '%include "macros.inc"\n', '%include "macros.inc"\n' + block, "Albion-main.asm")
+    (folder / "Albion-main.asm").write_text(main, "latin1", newline="\n")
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    sr = Path(sys.argv[1]).resolve()
+    for name in ("cn_text.c", "cn_text.h"):
+        # 加上 BOM，编译器才会按 UTF-8 读取中文注释
+        (sr / SUB / name).write_bytes(BOM + (ROOT / "src/engine" / name).read_bytes())
+    patch_c(sr)
+    patch_asm(sr / SUB / "x86")
+    print("已接入中文文字模块")
+
+
+if __name__ == "__main__":
+    main()

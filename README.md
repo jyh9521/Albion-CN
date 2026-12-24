@@ -15,8 +15,29 @@
 | 文本提取 | 完成 |
 | 名词表、关键词表 | 初稿完成 |
 | 剧情与界面翻译 | 未开始 |
-| 中文字体与显示 | 未开始 |
+| 中文字体与显示 | 离线小样完成，未进游戏验证 |
+| 关键词中文、英文输入 | 代码完成，未进游戏验证 |
 | 图片文字 | 未开始 |
+
+## 字体
+
+| 原版字体 | 用在 | 替换字体 | 许可 |
+| --- | --- | --- | --- |
+| 正文体（带明暗的细体） | 对话、物品、菜单 | [霞鹜文楷 GB](https://github.com/lxgw/LxgwWenkaiGB) Medium | OFL 1.1 |
+| 终端体（粗衬线等宽点阵） | 多伦多号终端 | [缝合像素字体](https://github.com/TakWolf/fusion-pixel-font) 12px 等宽 | OFL 1.1 |
+
+终端体的西文和数字保留原版点阵。
+
+## 编译
+
+先按 SR 的说明从自己的 `MAIN.EXE` 生成 x86 汇编，再接入文字模块并烘焙字库：
+
+```
+python tools/patch_engine.py <SR 源码目录>
+python tools/bake_font.py --body LXGWWenKaiGB-Medium.ttf --tech fusion-pixel-12px-monospaced-zh_hans.ttf --out cnfont.dat
+```
+
+`tests/render_text.py` 不启动游戏，只调用排版和写字函数，把示例文字渲染成图片。
 
 ## 提取与检查
 

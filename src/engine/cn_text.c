@@ -1,0 +1,761 @@
+/* 中文文字：双字节字符的排版、低分辨率占位和高分辨率显示。
+ *
+ * 原版在 360x240 的 8 位画面里写字，字高 8 点，放不下汉字。这里仍在原位置画一个
+ * 低分辨率占位字，同时记下它的位置、画前和画后的像素。显示时把画面与记录比对，
+ * 仍与占位字一致的地方还原成背景，再在 4 倍分辨率的文字层上画出清晰字形。
+ * 光标、弹出窗口等盖住文字时像素不再一致，文字层会自动让开。
+ */
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cn_text.h"
+#include <SDL.h>
+
+#define SLOTS (94 * 94)
+#define CELL 20
+#define MAX_STAMPS 6144
+#define HASH_SIZE 8192
+#define MAX_SURFACES 16
+#define NO_SHADOW 0xffff
+#define SHOW_PERCENT 35
+
+typedef struct {
+    uint32_t magic;
+    uint32_t cjk[2][2][SLOTS];      /* [字体][小/大] 字形偏移 */
+    uint32_t latin[2][3][256];      /* [字体][8x8/8x16/16x16] 字形偏移 */
+    uint16_t unicode[SLOTS];
+} FontFile;
+
+typedef struct {
+    uint8_t *addr;
+    int stride;
+    uint32_t seq;
+    int next;
+    uint32_t glyph;
+    int16_t x0, y0, x1, y1;         /* 单元内未被裁掉的范围 */
+    int16_t ink_count;
+    uint16_t ink, shadow;
+    uint8_t w, h, style, top, bold, live;
+    uint8_t bg[CELL * CELL], post[CELL * CELL];
+} Stamp;
+
+/* 颜色表：每种墨色 7 级，1 到 6 由字形使用 */
+extern uint8_t loc_13F782[];
+/* 科技字体的字体结构从这里开始，普通字体在它前面 */
+extern uint8_t loc_13F691[];
+extern uint16_t loc_1892A8;
+
+static FontFile *font_file;
+static long font_size;
+static Stamp *stamps;
+static int hash_head[HASH_SIZE];
+/* 每 4 KB 内存里的记录数，用来快速跳过不含文字的复制 */
+static uint16_t pages[1 << 20];
+static uint32_t sequence;
+static SDL_mutex *lock;
+static struct { uint8_t *buffer; int height; } surfaces[MAX_SURFACES];
+static int surface_next;
+static uint8_t row_shade[2][CN_SCALE * CELL];
+
+static char *alias_data;
+static struct { const char *en, *zh; } *aliases;
+static int alias_count;
+
+static int word_at(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static int is_double(uint32_t c) { return c >= 0xa1 && c <= 0xfe; }
+
+static void *read_file(const char *name, long *size)
+{
+    FILE *f = fopen(name, "rb");
+    char *data = NULL;
+    long length;
+
+    if (f == NULL) return NULL;
+    fseek(f, 0, SEEK_END);
+    length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (length > 0) data = (char *) malloc(length + 1);
+    if (data != NULL && fread(data, 1, length, f) != (size_t) length)
+    {
+        free(data);
+        data = NULL;
+    }
+    fclose(f);
+    if (data != NULL) data[length] = 0;
+    *size = length;
+    return data;
+}
+
+static void load_aliases(void)
+{
+    long size;
+    char *p, *end;
+    int lines = 0;
+
+    alias_data = (char *) read_file("cnwords.dat", &size);
+    if (alias_data == NULL) return;
+    end = alias_data + size;
+    for (p = alias_data; p < end; p++) if (*p == '\n') lines++;
+    aliases = malloc((lines + 1) * sizeof(*aliases));
+    if (aliases == NULL) return;
+    for (p = alias_data; p < end; )
+    {
+        char *line_end = strchr(p, '\n'), *tab;
+        if (line_end == NULL) break;
+        *line_end = 0;
+        tab = strchr(p, '\t');
+        if (tab != NULL)
+        {
+            *tab = 0;
+            aliases[alias_count].en = p;
+            aliases[alias_count].zh = tab + 1;
+            alias_count++;
+        }
+        p = line_end + 1;
+    }
+}
+
+int CN_Init(void)
+{
+    int i, style;
+    /* 原版普通字体由上到下的明暗级别；科技字体是单一颜色 */
+    static const uint8_t shades[8] = { 2, 2, 3, 3, 4, 4, 5, 5 };
+
+    lock = SDL_CreateMutex();
+    stamps = (Stamp *) calloc(MAX_STAMPS, sizeof(Stamp));
+    if (lock == NULL || stamps == NULL) return 0;
+    for (i = 0; i < HASH_SIZE; i++) hash_head[i] = -1;
+    for (style = 0; style < 2; style++)
+        for (i = 0; i < CN_SCALE * CELL; i++)
+            row_shade[style][i] = style ? 3 : shades[(i / 5) & 7];
+
+    font_file = (FontFile *) read_file("cnfont.dat", &font_size);
+    if (font_file != NULL && (font_size < (long) sizeof(FontFile) || font_file->magic != 0x314e4341))
+    {
+        free(font_file);
+        font_file = NULL;
+    }
+    if (font_file == NULL)
+    {
+        fprintf(stderr, "Error: cnfont.dat is missing or damaged\n");
+        return 0;
+    }
+    load_aliases();
+    return 1;
+}
+
+/* ---- 字形 ---- */
+
+static const uint8_t *glyph_blob(uint32_t offset)
+{
+    if (font_file == NULL || offset == 0 || (long) offset + 2 > font_size) return NULL;
+    return (const uint8_t *) font_file + offset;
+}
+
+static uint32_t cjk_offset(int style, int big, uint32_t slot)
+{
+    uint32_t offset;
+    if (font_file == NULL || slot >= SLOTS) return 0;
+    offset = font_file->cjk[style][big][slot];
+    if (offset == 0) offset = font_file->cjk[0][big][slot];
+    return offset;
+}
+
+/* blob：宽、高，然后逐行 4 位灰度 */
+static int coverage(const uint8_t *blob, int x, int y, int bold)
+{
+    int w = blob[0], h = blob[1], value = 0, i;
+
+    if (y < 0 || y >= h) return 0;
+    for (i = 0; i <= bold; i++)
+    {
+        int sx = x - i;
+        if (sx >= 0 && sx < w)
+        {
+            uint8_t byte = blob[2 + y * ((w + 1) >> 1) + (sx >> 1)];
+            int v = (sx & 1) ? (byte & 15) : (byte >> 4);
+            if (v > value) value = v;
+        }
+    }
+    return value;
+}
+
+/* ---- 占位记录 ---- */
+
+static unsigned int hash_of(const uint8_t *addr)
+{
+    return ((unsigned int) (uintptr_t) addr * 2654435761u) >> 19;
+}
+
+static void unlink_stamp(int index)
+{
+    int *link = &hash_head[hash_of(stamps[index].addr)];
+    while (*link != -1 && *link != index) link = &stamps[*link].next;
+    if (*link == index) *link = stamps[index].next;
+    stamps[index].live = 0;
+    pages[(uintptr_t) stamps[index].addr >> 12]--;
+}
+
+static int main_surface(const uint8_t *addr, int stride)
+{
+    int i;
+    if (stride != 360) return -1;
+    for (i = 0; i < MAX_SURFACES; i++)
+        if (surfaces[i].buffer != NULL && addr >= surfaces[i].buffer - 360 && addr < surfaces[i].buffer + 360 * surfaces[i].height) return i;
+    return -1;
+}
+
+static int new_stamp(void)
+{
+    static int cursor;
+    int i, oldest = -1;
+
+    for (i = 0; i < 64; i++)
+    {
+        cursor = (cursor + 1) % MAX_STAMPS;
+        if (!stamps[cursor].live) return cursor;
+        if (oldest < 0 || (int32_t) (stamps[cursor].seq - stamps[oldest].seq) < 0) oldest = cursor;
+    }
+    unlink_stamp(oldest);
+    return oldest;
+}
+
+/* 存入一条记录。同一位置的同一个字只留最新的一条。 */
+static void push_stamp(const Stamp *source)
+{
+    Stamp *s;
+    int i, x, y, index, ink = 0;
+    Stamp fresh = *source;
+
+    for (i = hash_head[hash_of(fresh.addr)]; i != -1; )
+    {
+        Stamp *old = &stamps[i];
+        int next = old->next;
+        if (old->addr == fresh.addr && old->stride == fresh.stride && old->glyph == fresh.glyph && old->w == fresh.w && old->h == fresh.h)
+        {
+            /* 没有先擦除就重画时，画前的像素里还是上一次的占位字 */
+            for (y = fresh.y0; y < fresh.y1; y++)
+                for (x = fresh.x0; x < fresh.x1; x++)
+                {
+                    int k = y * CELL + x;
+                    if (x >= old->x0 && x < old->x1 && y >= old->y0 && y < old->y1 && old->post[k] != old->bg[k] && fresh.bg[k] == old->post[k])
+                        fresh.bg[k] = old->bg[k];
+                }
+            unlink_stamp(i);
+        }
+        i = next;
+    }
+
+    for (y = fresh.y0; y < fresh.y1; y++)
+        for (x = fresh.x0; x < fresh.x1; x++)
+            if (fresh.post[y * CELL + x] != fresh.bg[y * CELL + x]) ink++;
+    if (ink == 0) return;
+
+    index = new_stamp();
+    s = &stamps[index];
+    *s = fresh;
+    s->ink_count = ink;
+    s->seq = ++sequence;
+    s->live = 1;
+    s->next = hash_head[hash_of(s->addr)];
+    hash_head[hash_of(s->addr)] = index;
+    pages[(uintptr_t) s->addr >> 12]++;
+}
+
+static void grab(const Stamp *s, uint8_t *out)
+{
+    int y;
+    for (y = s->y0; y < s->y1; y++) memcpy(out + y * CELL + s->x0, s->addr + y * s->stride + s->x0, s->x1 - s->x0);
+}
+
+/* 设定单元位置并按画布裁剪，完全不可见时返回 0 */
+static int place(Stamp *s, OPM_Struct *opm, int x, int y, int w, int h)
+{
+    int left = opm->clip_x, top = opm->clip_y;
+    int right = left + opm->clip_width, bottom = top + opm->clip_height;
+
+    x += opm->origin_x;
+    y += opm->origin_y;
+    s->w = w;
+    s->h = h;
+    s->x0 = (x < left) ? left - x : 0;
+    s->y0 = (y < top) ? top - y : 0;
+    s->x1 = (x + w > right) ? right - x : w;
+    s->y1 = (y + h > bottom) ? bottom - y : h;
+    if (s->x0 >= s->x1 || s->y0 >= s->y1) return 0;
+    s->stride = opm->stride;
+    s->addr = (uint8_t *) opm->buffer + y * opm->stride + x;
+    return 1;
+}
+
+/* ---- 重编译代码的入口 ---- */
+
+int32_t CCALL CN_Advance(const uint8_t *font)
+{
+    return (word_at(font + 2) > 8) ? 17 : 9;
+}
+
+static uint8_t shade_color(uint32_t ink, int shade)
+{
+    return loc_13F782[(ink & 0xff) * 7 + shade];
+}
+
+int32_t CCALL CN_Char(OPM_Struct *opm, int32_t x, int32_t y, const uint8_t *font, uint32_t lead, uint32_t trail, uint32_t ink, uint32_t shadow)
+{
+    static Stamp s;
+    int big = word_at(font + 2) > 8, em = big ? 16 : 9;
+    int pass, lx, ly, sx, sy;
+    const uint8_t *blob;
+
+    memset(&s, 0, offsetof(Stamp, bg));
+    s.style = font >= loc_13F691;
+    s.bold = word_at(font + 6) > 1 && !big;
+    s.top = big;
+    s.glyph = cjk_offset(s.style, big, (lead - 0xa1) * 94 + (trail - 0xa1));
+    s.ink = ink;
+    s.shadow = shadow;
+    blob = glyph_blob(s.glyph);
+    y += (int16_t) loc_1892A8 - word_at(font + 10);
+
+    if (blob != NULL && place(&s, opm, x, y, em + 1, em + 1))
+    {
+        SDL_LockMutex(lock);
+        grab(&s, s.bg);
+        for (pass = (shadow == NO_SHADOW); pass < 2; pass++)
+            for (ly = 0; ly < em; ly++)
+                for (lx = 0; lx < em; lx++)
+                {
+                    int sum = 0, px = lx + !pass, py = ly + !pass;
+                    if (px < s.x0 || px >= s.x1 || py < s.y0 || py >= s.y1) continue;
+                    for (sy = 0; sy < CN_SCALE; sy++)
+                        for (sx = 0; sx < CN_SCALE; sx++)
+                            sum += coverage(blob, lx * CN_SCALE + sx, ly * CN_SCALE + sy, 0);
+                    if (sum >= 60)
+                        s.addr[py * s.stride + px] = shade_color(pass ? ink : shadow, row_shade[s.style][ly * CN_SCALE * 9 / em]);
+                }
+        grab(&s, s.post);
+        push_stamp(&s);
+        opm->flags |= BBOPM_MODIFIED;
+        SDL_UnlockMutex(lock);
+    }
+    return CN_Advance(font);
+}
+
+static Stamp pending;
+static int pending_ok;
+
+void CCALL CN_GlyphBegin(OPM_Struct *opm, int32_t x, int32_t y, const uint8_t *font, uint32_t glyph, uint32_t ink, uint32_t shadow)
+{
+    int w = word_at(font), h = word_at(font + 2), size, code;
+    const uint8_t *map = (const uint8_t *) (uintptr_t) *(const uint32_t *) (font + 0x12);
+
+    pending_ok = 0;
+    if (font_file == NULL) return;
+    for (code = 0x21; code < 0x7f; code++) if (map[code - 0x20] == glyph) break;
+    if (code >= 0x7f) return;
+    memset(&pending, 0, offsetof(Stamp, bg));
+    size = (h == 8) ? 0 : (w == 8) ? 1 : 2;
+    pending.style = font >= loc_13F691;
+    pending.bold = word_at(font + 6) > 1 && size < 2;
+    pending.top = size > 0;
+    pending.glyph = font_file->latin[pending.style][size][code];
+    pending.ink = ink;
+    pending.shadow = shadow;
+    if (glyph_blob(pending.glyph) == NULL) return;
+    y += (int16_t) loc_1892A8 - word_at(font + 10);
+    if (!place(&pending, opm, x, y, w + 2, h + 2)) return;
+    SDL_LockMutex(lock);
+    grab(&pending, pending.bg);
+    pending_ok = 1;
+    SDL_UnlockMutex(lock);
+}
+
+void CCALL CN_GlyphEnd(void)
+{
+    if (!pending_ok) return;
+    SDL_LockMutex(lock);
+    grab(&pending, pending.post);
+    push_stamp(&pending);
+    SDL_UnlockMutex(lock);
+    pending_ok = 0;
+}
+
+/* 行首不能出现的标点，行尾不能出现的标点（游戏编码） */
+static int closing(int c)
+{
+    static const uint8_t list[] =
+        "\xa3\xac\xa1\xa3\xa1\xa2\xa3\xbb\xa3\xba\xa3\xbf\xa3\xa1\xa3\xa9\xa1\xb7\xa1\xb9\xa1\xbb\xa1\xbf\xa1\xb1\xa1\xaf\xa1\xad\xa1\xa4\xa1\xab\xa3\xa5";
+    int i;
+    if (c < 0x100) return c != 0 && strchr(",.;:!?)%'\"", c) != NULL;
+    for (i = 0; list[i]; i += 2) if (((list[i] << 8) | list[i + 1]) == c) return 1;
+    return 0;
+}
+
+static int opening(int c)
+{
+    static const uint8_t list[] = "\xa3\xa8\xa1\xb6\xa1\xb8\xa1\xba\xa1\xbe\xa1\xb0\xa1\xae";
+    int i;
+    if (c < 0x100) return c == '(';
+    for (i = 0; list[i]; i += 2) if (((list[i] << 8) | list[i + 1]) == c) return 1;
+    return 0;
+}
+
+/* line 到 end 已经超出一行，end 指向超出的那个字之后。返回换行位置；没有汉字时返回 0，按原版处理。 */
+uint8_t * CCALL CN_Break(uint8_t *line, uint8_t *end)
+{
+    uint8_t *p = line, *token = NULL, *best = NULL, *last = NULL;
+    int prev = 0, any = 0;
+
+    while (p < end && *p)
+    {
+        uint8_t *start = p;
+        int c = *p;
+
+        if (c == '{')
+        {
+            if (token == NULL) token = p;
+            while (p < end && *p && *p != '}') p++;
+            if (p < end && *p) p++;
+            continue;
+        }
+        if (is_double(c) && is_double(p[1]))
+        {
+            c = (c << 8) | p[1];
+            p += 2;
+            any = 1;
+        }
+        else p++;
+
+        last = token ? token : start;
+        if (prev && last > line)
+        {
+            if (c == ' ') best = last;
+            else if ((c > 0xff || prev > 0xff || prev == '-' || prev == '/') && prev != ' ' && c != '_' && prev != '_' && !closing(c) && !opening(prev)) best = last;
+            else if (prev == ' ' && best == NULL) best = last;
+        }
+        prev = c;
+        token = NULL;
+    }
+    if (!any) return NULL;
+    if (best == NULL) best = last;
+    return (best != NULL && best > line) ? best : NULL;
+}
+
+const char * CCALL CN_Alias(const char *word)
+{
+    int i;
+    for (i = 0; i < alias_count; i++)
+        if (SDL_strcasecmp(aliases[i].en, word) == 0) return aliases[i].zh;
+    return word;
+}
+
+/* 文本开头到 length 处最后一个字占几个字节 */
+static int last_width(const uint8_t *text, uint32_t length)
+{
+    uint32_t i = 0, width = 0;
+    while (i < length)
+    {
+        width = (is_double(text[i]) && i + 1 < length) ? 2 : 1;
+        i += width;
+    }
+    return width;
+}
+
+/* 输入框结构：+0x1a 最大长度，+0x1c 缓冲区，+0x20 当前长度 */
+void CCALL CN_Backspace(uint8_t *widget)
+{
+    uint8_t *text = *(uint8_t **) (widget + 0x1c);
+    uint16_t *length = (uint16_t *) (widget + 0x20);
+    *length -= last_width(text, *length);
+}
+
+/* 键盘逐字节送来文字。首字节先留着，等第二个字节到了再一起放进去。 */
+uint32_t CCALL CN_InputFits(uint8_t *widget, uint32_t byte)
+{
+    static uint8_t lead;
+    uint8_t *text = *(uint8_t **) (widget + 0x1c);
+    uint16_t *length = (uint16_t *) (widget + 0x20);
+    uint16_t limit = *(uint16_t *) (widget + 0x1a);
+
+    if (!is_double(byte))
+    {
+        lead = 0;
+        return *length < limit;
+    }
+    if (lead == 0)
+    {
+        lead = byte;
+        return 0;
+    }
+    if (*length + 2 > limit)
+    {
+        lead = 0;
+        return 0;
+    }
+    text[(*length)++] = lead;
+    lead = 0;
+    return 1;
+}
+
+int CN_FromUTF8(const char *text, uint8_t *out, int size)
+{
+    const uint8_t *p = (const uint8_t *) text;
+    int n = 0, slot;
+
+    while (*p)
+    {
+        uint32_t c = *p++;
+        if (c >= 0xf0) { while ((*p & 0xc0) == 0x80) p++; continue; }
+        if (c >= 0xe0 && p[0] && p[1]) { c = ((c & 15) << 12) | ((p[0] & 63) << 6) | (p[1] & 63); p += 2; }
+        else if (c >= 0xc0 && p[0]) { c = ((c & 31) << 6) | (p[0] & 63); p++; }
+        if (c < 0x80)
+        {
+            if (c >= 0x20 && c != '{' && c != '}' && n + 1 <= size) out[n++] = c;
+            continue;
+        }
+        if (font_file == NULL) continue;
+        for (slot = 0; slot < SLOTS; slot++) if (font_file->unicode[slot] == c) break;
+        if (slot < SLOTS && n + 2 <= size)
+        {
+            out[n++] = 0xa1 + slot / 94;
+            out[n++] = 0xa1 + slot % 94;
+        }
+    }
+    return n;
+}
+
+/* ---- 画布 ---- */
+
+void CN_NewSurface(uint8_t *buffer, int width, int height)
+{
+    int i;
+    if (width != 360 || height < 240) return;
+    for (i = 0; i < MAX_SURFACES; i++) if (surfaces[i].buffer == buffer) { surfaces[i].height = height; return; }
+    for (i = 0; i < MAX_SURFACES && surfaces[surface_next].buffer != NULL; i++) surface_next = (surface_next + 1) % MAX_SURFACES;
+    surfaces[surface_next].buffer = buffer;
+    surfaces[surface_next].height = height;
+    surface_next = (surface_next + 1) % MAX_SURFACES;
+}
+
+void CN_DeleteSurface(uint8_t *buffer, unsigned int size)
+{
+    int i;
+    if (stamps == NULL) return;
+    SDL_LockMutex(lock);
+    for (i = 0; i < MAX_SURFACES; i++) if (surfaces[i].buffer == buffer) surfaces[i].buffer = NULL;
+    for (i = 0; i < MAX_STAMPS; i++)
+        if (stamps[i].live && stamps[i].addr + 2 * stamps[i].stride >= buffer && stamps[i].addr < buffer + size) unlink_stamp(i);
+    SDL_UnlockMutex(lock);
+}
+
+#define MAX_MOVES 2048
+static Stamp *moves;
+static int move_count;
+
+/* 复制画面前：找出来源区域里仍然有效的占位字，算好它们在目标里的位置 */
+void CN_CopyBegin(uint8_t *src, int src_stride, uint8_t *dst, int dst_stride, int width, int height)
+{
+    int i, x, y;
+
+    move_count = 0;
+    if (stamps == NULL || sequence == 0) return;
+    /* 存到临时缓冲区的背景以后会原样放回，原记录仍然有效 */
+    if (main_surface(src, src_stride) >= 0 && main_surface(dst, dst_stride) < 0) return;
+    {
+        uintptr_t page = ((uintptr_t) src - CELL * src_stride - CELL) >> 12, last = ((uintptr_t) src + (ptrdiff_t) height * src_stride) >> 12;
+        while (page <= last && pages[page] == 0) page++;
+        if (page > last) return;
+    }
+    if (moves == NULL) moves = (Stamp *) malloc(MAX_MOVES * sizeof(Stamp));
+    if (moves == NULL) return;
+
+    SDL_LockMutex(lock);
+    for (i = 0; i < MAX_STAMPS && move_count < MAX_MOVES; i++)
+    {
+        Stamp *s = &stamps[i], *m;
+        ptrdiff_t delta;
+        int col, row, hit = 0;
+
+        if (!s->live || s->stride != src_stride) continue;
+        if (s->addr + CELL * src_stride < src || s->addr >= src + (ptrdiff_t) height * src_stride) continue;
+        delta = s->addr - src + CELL * src_stride + CELL;
+        row = (int) (delta / src_stride) - CELL;
+        col = (int) (delta % src_stride) - CELL;
+        if (col >= width || col + s->w <= 0 || row >= height || row + s->h <= 0) continue;
+
+        m = &moves[move_count];
+        *m = *s;
+        if (m->x0 + col < 0) m->x0 = -col;
+        if (m->y0 + row < 0) m->y0 = -row;
+        if (m->x1 + col > width) m->x1 = width - col;
+        if (m->y1 + row > height) m->y1 = height - row;
+        if (m->x0 >= m->x1 || m->y0 >= m->y1) continue;
+        for (y = m->y0; y < m->y1; y++)
+            for (x = m->x0; x < m->x1; x++)
+            {
+                int k = y * CELL + x;
+                if (s->post[k] != s->bg[k] && s->addr[y * src_stride + x] == s->post[k]) hit++;
+            }
+        if (hit * 100 < s->ink_count * SHOW_PERCENT) continue;
+        m->addr = dst + (ptrdiff_t) row * dst_stride + col;
+        m->stride = dst_stride;
+        move_count++;
+    }
+    SDL_UnlockMutex(lock);
+}
+
+static int by_sequence(const void *a, const void *b)
+{
+    int32_t d = (int32_t) (((const Stamp *) a)->seq - ((const Stamp *) b)->seq);
+    return (d > 0) - (d < 0);
+}
+
+void CN_CopyEnd(void)
+{
+    int i;
+    if (move_count == 0) return;
+    SDL_LockMutex(lock);
+    qsort(moves, move_count, sizeof(Stamp), by_sequence);
+    for (i = 0; i < move_count; i++)
+    {
+        int x, y;
+        Stamp *m = &moves[i];
+        for (y = m->y0; y < m->y1; y++)
+            for (x = m->x0; x < m->x1; x++)
+            {
+                int k = y * CELL + x;
+                uint8_t now = m->addr[y * m->stride + x];
+                /* 透明复制时没写进去的点，画前画后都是目标原有的像素 */
+                if (now != m->post[k]) m->bg[k] = now;
+                m->post[k] = now;
+            }
+        push_stamp(m);
+    }
+    move_count = 0;
+    SDL_UnlockMutex(lock);
+}
+
+/* ---- 显示 ---- */
+
+static void blend(uint32_t *dst, uint32_t color, int alpha)
+{
+    uint32_t old = *dst;
+    int old_a = old >> 24, a = alpha + old_a * (255 - alpha) / 255, shift;
+    uint32_t out;
+
+    if (alpha <= 0) return;
+    out = (uint32_t) a << 24;
+    for (shift = 0; shift < 24; shift += 8)
+    {
+        int c = (color >> shift) & 255, o = (old >> shift) & 255;
+        int v = (c * alpha + o * old_a * (255 - alpha) / 255) / a;
+        out |= (uint32_t) v << shift;
+    }
+    *dst = out;
+}
+
+static void draw_stamp(const Stamp *s, const uint8_t *ok, int px, int py, uint32_t *layer, const uint32_t *palette)
+{
+    const uint8_t *blob = glyph_blob(s->glyph);
+    int pass, x, y, bold = s->bold ? 2 : 0, offset = s->top ? 4 : 3;
+    int width = s->w * CN_SCALE, height = s->h * CN_SCALE;
+
+    if (blob == NULL) return;
+    for (pass = (s->shadow == NO_SHADOW); pass < 2; pass++)
+        for (y = 0; y < height; y++)
+        {
+            int ly = y / CN_SCALE, gy = pass ? y : y - offset, shade;
+            uint32_t color;
+
+            if (ly < s->y0 || ly >= s->y1 || gy < 0) continue;
+            shade = row_shade[s->style][s->top ? gy / 2 : gy];
+            color = palette[shade_color(pass ? s->ink : s->shadow, shade)];
+            for (x = s->x0 * CN_SCALE; x < s->x1 * CN_SCALE && x < width; x++)
+            {
+                int v;
+                if (!ok[ly * CELL + x / CN_SCALE]) continue;
+                v = coverage(blob, pass ? x : x - offset, gy, bold);
+                if (v) blend(&layer[(py * CN_SCALE + y) * CN_LAYER_WIDTH + px * CN_SCALE + x], color, v * 17);
+            }
+        }
+}
+
+typedef struct { uint32_t seq; int index, x, y, shown; uint8_t ok[CELL * CELL]; } Visible;
+
+static int newest_first(const void *a, const void *b)
+{
+    int32_t d = (int32_t) (((const Visible *) b)->seq - ((const Visible *) a)->seq);
+    return (d > 0) - (d < 0);
+}
+
+int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, const uint32_t *palette)
+{
+    static Visible *list;
+    static int drawn;
+    int i, count = 0, any = 0;
+
+    memcpy(screen, framebuffer, 360 * 240);
+    if (drawn) memset(layer, 0, CN_LAYER_WIDTH * CN_LAYER_HEIGHT * 4);
+    drawn = 0;
+    if (stamps == NULL || font_file == NULL) return 0;
+    if (list == NULL) list = (Visible *) malloc(MAX_STAMPS * sizeof(Visible));
+    if (list == NULL) return 0;
+
+    SDL_LockMutex(lock);
+    for (i = 0; i < MAX_STAMPS; i++)
+    {
+        Stamp *s = &stamps[i];
+        int surface;
+        ptrdiff_t delta;
+
+        if (!s->live || s->stride != 360) continue;
+        surface = main_surface(s->addr + s->y0 * 360 + s->x0, 360);
+        if (surface < 0) continue;
+        delta = s->addr + s->y0 * 360 + s->x0 - surfaces[surface].buffer;
+        if (delta < 0) continue;
+        list[count].seq = s->seq;
+        list[count].index = i;
+        list[count].x = (int) (delta % 360) - s->x0;
+        list[count].y = (int) (delta / 360) - s->y0;
+        if (list[count].x + s->x1 > 360 || list[count].y + s->y1 > 240) continue;
+        count++;
+    }
+    qsort(list, count, sizeof(Visible), newest_first);
+
+    /* 从最新的字开始逐层揭掉占位像素 */
+    for (i = 0; i < count; i++)
+    {
+        Visible *v = &list[i];
+        Stamp *s = &stamps[v->index];
+        int x, y, hit = 0;
+
+        v->shown = 0;
+        for (y = s->y0; y < s->y1; y++)
+        {
+            const uint8_t *row = screen + (v->y + y) * 360 + v->x;
+            for (x = s->x0; x < s->x1; x++)
+            {
+                int k = y * CELL + x;
+                v->ok[k] = row[x] == s->post[k];
+                if (v->ok[k] && s->post[k] != s->bg[k]) hit++;
+            }
+        }
+        if (hit * 100 < s->ink_count * SHOW_PERCENT) continue;
+        v->shown = 1;
+        for (y = s->y0; y < s->y1; y++)
+        {
+            uint8_t *row = screen + (v->y + y) * 360 + v->x;
+            for (x = s->x0; x < s->x1; x++) if (v->ok[y * CELL + x]) row[x] = s->bg[y * CELL + x];
+        }
+    }
+    for (i = count - 1; i >= 0; i--)
+        if (list[i].shown)
+        {
+            draw_stamp(&stamps[list[i].index], list[i].ok, list[i].x, list[i].y, layer, palette);
+            any = 1;
+        }
+    SDL_UnlockMutex(lock);
+    drawn = any;
+    return any;
+}
