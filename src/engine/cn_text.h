@@ -41,6 +41,12 @@ const uint32_t *CN_GetPalette(void);
 void CN_LogStart(void);
 void CN_LogFailure(int code);
 
+/* 鼠标指针，定义在 cn_pointer.c；前三个由重编译代码调用 */
+uint32_t CCALL CN_PointerDraw(const uint8_t *pointer);
+void CCALL CN_PointerHide(void);
+void CCALL CN_PointerMoved(void);
+void CN_PointerUpdate(void);
+
 /* 输入法：把 UTF-8 文本转成游戏编码，返回字节数 */
 int CN_FromUTF8(const char *text, uint8_t *out, int size);
 

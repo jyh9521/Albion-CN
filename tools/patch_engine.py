@@ -138,7 +138,7 @@ static void CN_UpdateInput(void)
 
 static void Game_Event_Loop(void)
 {'''),
-('        NumEvents = SDL_PeepEvents(', '        CN_UpdateInput();\n        NumEvents = SDL_PeepEvents('),
+('        NumEvents = SDL_PeepEvents(', '        CN_UpdateInput();\n        CN_PointerUpdate();\n        NumEvents = SDL_PeepEvents('),
 ('            case SDL_KEYDOWN:\n            case SDL_KEYUP:\n                if (!event', '''            case SDL_TEXTEDITING:
                 CN_Composing = event.edit.text[0] != 0;
                 break;
@@ -300,6 +300,9 @@ jz near loc_7C591
 """,
 }
 
+INSERT_CALL = "push eax\npush ecx\npush edx\ncall {}\npop edx\npop ecx\npop eax\n"
+INSERTS["loc_8AAE9"] = INSERT_CALL.format("CN_PointerHide")
+
 BACKSPACE = """mov eax, [ebp-0x10]
 push eax
 call CN_Backspace
@@ -337,11 +340,27 @@ ret 0xc
 
 """
 
-NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits"]
+# 画指针：先问要不要交给系统显示，要的话只留背景
+POINTER = """cn_draw_pointer:
+pushad
+lea eax, [ebx-0x1a]
+push eax
+call CN_PointerDraw
+add esp, 4
+test eax, eax
+popad
+jz near loc_100000
+rep movsb
+ret
+
+"""
+
+NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
+         "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
 TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7", "loc_95742", "loc_9580B",
-        "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
+        "cn_draw_pointer", "loc_137CBC",         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
 DATA = ["loc_13F691", "loc_13F782", "loc_1892A8"]
 
 
@@ -393,6 +412,17 @@ def patch_asm(folder):
     for i in draws:
         edits[i] = "call cn_draw_glyph"
 
+    blits = [i for i, line in enumerate(lines) if line == "call loc_100000"]
+    if len(blits) != 3:
+        raise SystemExit(f"鼠标指针：找到 {len(blits)} 处，应为 3 处")
+    for i in blits:
+        edits[i] = "call cn_draw_pointer"
+    # 游戏自己设定指针位置后，系统指针要跟过去
+    moves = [i for i in range(where["loc_8AC30"], where["loc_8AC4C"]) if lines[i] == "mov [loc_183604], eax"]
+    if len(moves) != 1:
+        raise SystemExit(f"指针位置：找到 {len(moves)} 处，应为 1 处")
+    edits[moves[0]] = lines[moves[0]] + "\n" + INSERT_CALL.format("CN_PointerMoved").rstrip("\n")
+
     # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
     cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]
     if len(cache) != 1:
@@ -410,7 +440,7 @@ def patch_asm(folder):
     head = where["loc_9308F"]
     while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
         head -= 1
-    out[head] = DRAW + out[head]
+    out[head] = DRAW + POINTER + out[head]
     (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
 
     data = {}
@@ -443,7 +473,7 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     sr = Path(sys.argv[1]).resolve()
-    for name in ("cn_text.c", "cn_text.h", "cn_log.c"):
+    for name in ("cn_text.c", "cn_text.h", "cn_log.c", "cn_pointer.c"):
         # 加上 BOM，编译器才会按 UTF-8 读取中文注释
         (sr / SUB / name).write_bytes(BOM + (ROOT / "src/engine" / name).read_bytes())
     patch_c(sr)
