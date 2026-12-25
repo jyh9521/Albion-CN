@@ -47,6 +47,7 @@ C_PATCHES = {
 
 static SDL_Texture *CN_Texture;
 static int CN_Composing;
+static int CN_WindowShown;
 extern uint32_t CN_Layer[];
 extern int CN_TextVisible;
 '''),
@@ -58,6 +59,23 @@ extern int CN_TextVisible;
         CN_Texture = NULL;
     }
 
+'''),
+('            SDL_ShowWindow(Game_Window);\n', '            SDL_ShowWindow(Game_Window);\n            CN_WindowShown = 1;\n'),
+('int main (int argc, char *argv[])\n{\n', '''static int CN_Run(int argc, char *argv[]);
+
+int main (int argc, char *argv[])
+{
+    int code;
+
+    CN_LogStart();
+    code = CN_Run(argc, argv);
+    /* 窗口还没出现就结束，说明启动检查没有通过 */
+    if (!CN_WindowShown) CN_LogFailure(code);
+    return code;
+}
+
+static int CN_Run(int argc, char *argv[])
+{
 '''),
 ('static void Game_Event_Loop(void)\n{', '''/* 把高分辨率文字叠在游戏画面上 */
 static void CN_DrawLayer(void)
@@ -303,7 +321,7 @@ ret 0xc
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
-TEST = ["loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7",
+TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7",
         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
 DATA = ["loc_13F691", "loc_13F782", "loc_1892A8"]
 
@@ -400,7 +418,7 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     sr = Path(sys.argv[1]).resolve()
-    for name in ("cn_text.c", "cn_text.h"):
+    for name in ("cn_text.c", "cn_text.h", "cn_log.c"):
         # 加上 BOM，编译器才会按 UTF-8 读取中文注释
         (sr / SUB / name).write_bytes(BOM + (ROOT / "src/engine" / name).read_bytes())
     patch_c(sr)

@@ -43,7 +43,7 @@ python tools/patch_engine.py <SR 源码目录>
 python tools/bake_font.py --body LXGWWenKaiGB-Medium.ttf --tech fusion-pixel-12px-monospaced-zh_hans.ttf --out cnfont.dat
 ```
 
-`tests/render_text.py` 不启动游戏，只调用排版和写字函数，把示例文字渲染成图片。
+`tests/render_text.py` 不启动游戏，只调用排版和写字函数，把示例文字渲染成图片。`tests/startup.c` 同样不启动游戏，只对生成的文件夹执行原版开头的三项检查：游戏目录、`SOURCE_PATH` 和光盘。
 
 ## 提取与检查
 

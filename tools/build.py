@@ -66,6 +66,12 @@ def main():
         if path.is_file() and "CURRENT" not in path.parts:
             name = path.relative_to(local).as_posix()
             payload[f"XLDLIBS/{name}"] = changed.get(name, path.read_bytes())
+    # 原版启动时先找 ALBION.EXE，再进入 DRIVERS，缺文件就直接退出
+    for path in [args.game / "ALBION.EXE", *(args.game / "DRIVERS").rglob("*")]:
+        if path.is_file():
+            payload[path.relative_to(args.game).as_posix()] = path.read_bytes()
+    if "ALBION.EXE" not in payload:
+        sys.exit("GOG 游戏目录里没有 ALBION.EXE")
     setup = (args.game / "SETUP.INI").read_bytes()
     setup, count = re.subn(rb"(?m)^SOURCE_PATH=[^\r\n]*", b"SOURCE_PATH=" + CD.encode() + b"\\\\", setup)
     if count != 1:

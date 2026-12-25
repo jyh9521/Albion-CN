@@ -37,6 +37,10 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
 /* 当前调色板，定义在 display/pc.c */
 const uint32_t *CN_GetPalette(void);
 
+/* 运行记录和启动失败提示，定义在 cn_log.c */
+void CN_LogStart(void);
+void CN_LogFailure(int code);
+
 /* 输入法：把 UTF-8 文本转成游戏编码，返回字节数 */
 int CN_FromUTF8(const char *text, uint8_t *out, int size);
 

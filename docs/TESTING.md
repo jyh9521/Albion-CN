@@ -8,7 +8,7 @@
 2. 在生成的文件夹里运行 `SR-Main.exe`。它不经过 DOSBox，也不读取 GOG 版的存档。
 3. 窗口默认是 1280×960，可在 `Albion.cfg` 里改 `Display_ScaledWidth`、`Display_ScaledHeight` 和 `Display_Fullscreen`。
 
-启动失败时，请记下弹窗内容，并查看文件夹里有没有 `ERROR.LOG`。
+启动失败或中途退出时会弹窗说明，原因记在同一文件夹的 `runlog.txt` 里。请附上这个文件和弹窗内容，有 `ERROR.LOG` 时也一并附上。
 
 ## 核对项目
 
