@@ -321,7 +321,7 @@ ret 0xc
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
-TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7",
+TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7", "loc_95742", "loc_9580B",
         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
 DATA = ["loc_13F691", "loc_13F782", "loc_1892A8"]
 
@@ -373,6 +373,12 @@ def patch_asm(folder):
         raise SystemExit(f"字形绘制：找到 {len(draws)} 处，应为 3 处")
     for i in draws:
         edits[i] = "call cn_draw_glyph"
+
+    # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
+    cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]
+    if len(cache) != 1:
+        raise SystemExit(f"文字缓存：找到 {len(cache)} 处，应为 1 处")
+    edits[cache[0]] = "mov word [loc_140248], 0x0"
 
     short = re.compile(r"^(j(?!ecxz|cxz)\w+) short ")
     out = []

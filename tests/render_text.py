@@ -23,6 +23,7 @@ SAMPLES = [
     (190, 92, 160, 30, 0, 2, 2, 1, "阿尔比恩"),
     (190, 120, 160, 20, 0, 1, 2, 1, "赖纳·霍夫施特 HP 24/30"),
     (190, 134, 160, 24, 0, 0, 3, 2, "Tom Driscoll carries 12 daggers and a torch."),
+    (12, 140, 160, 16, 0, 0, 0, 1, "真的要开始新游戏吗？"),
     (12, 170, 336, 60, 1, 0, 0, 1, "多伦多号 NED 终端：航行状态正常。预计 72 小时后进入轨道，所有人员请返回岗位。"),
     (12, 206, 336, 24, 1, 2, 0, 1, "访问受限"),
 ]
@@ -44,7 +45,8 @@ def main():
     run = subprocess.run([str(exe), str(prefix.with_suffix(".in")), str(prefix.with_suffix(".raw"))],
                          cwd=fontdir, capture_output=True, timeout=30)
     print(run.stdout.decode("utf8", "replace"), run.stderr.decode("utf8", "replace"), "退出码", run.returncode)
-    if run.returncode:
+    # 终端字体的“NED”和“72”保留原版像素字，共 225 点；更多说明有文字没换成清晰字形
+    if run.returncode or "文字层：1，还原后与背景不同的像素：225" not in run.stdout.decode("utf8", "replace"):
         raise SystemExit(1)
     raw = prefix.with_suffix(".raw").read_bytes()
     Image.frombytes("RGB", (1440, 960), raw[:1440 * 960 * 3]).save(prefix.with_suffix(".png"))

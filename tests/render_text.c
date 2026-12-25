@@ -19,7 +19,8 @@
 
 extern uint8_t loc_82103[], loc_8B739[], loc_8B808[], loc_8BC7D[], loc_8BE4D[], loc_8B6BB[], loc_95EE4[];
 extern uint8_t loc_13F5D3[], loc_13F74F[], loc_13F763[];
-extern void loc_96683(void), loc_95BF7(void);
+extern uint8_t loc_9580B[];
+extern void loc_95742(void), loc_95BF7(void);
 extern uint8_t *loc_199880[], *loc_199960[];
 extern uint16_t loc_19997C, loc_199982, loc_199984;
 
@@ -29,7 +30,7 @@ static __declspec(naked) void alloc_handle(void)
         push ecx
         push edx
         push 1
-        push 1032
+        push 16384
         call calloc
         add esp, 8
         push eax
@@ -55,17 +56,6 @@ static void divert(uint8_t *from, void *to)
     *(int32_t *) (from + 1) = (int32_t) ((uint8_t *) to - from - 5);
 }
 
-static void parse(const char *text, uint8_t *result)
-{
-    __asm {
-        push ebx
-        mov eax, text
-        mov edx, result
-        call loc_96683
-        pop ebx
-    }
-}
-
 static void show(OPM_Struct *opm, int height, uint8_t *result)
 {
     __asm {
@@ -76,6 +66,40 @@ static void show(OPM_Struct *opm, int height, uint8_t *result)
         mov ebx, height
         xor ecx, ecx
         call loc_95BF7
+        pop ebx
+    }
+}
+
+static int box_height;
+
+/* 代替原版的文字框函数：省去窗口和等待按键，只画第一屏 */
+static void __cdecl show_box(OPM_Struct *opm, uint8_t *result)
+{
+    printf("%d 行，高 %d\n", *(uint16_t *) result, *(int32_t *) (result + 2));
+    show(opm, box_height, result);
+}
+static __declspec(naked) void text_box(void)
+{
+    __asm {
+        pushad
+        push edx
+        push eax
+        call show_box
+        add esp, 8
+        popad
+        ret
+    }
+}
+
+/* 从游戏显示文字框的入口进去，缓存等状态与实际游戏一致 */
+static void display(OPM_Struct *opm, const char *text)
+{
+    __asm {
+        push ebx
+        mov eax, opm
+        mov edx, text
+        xor ebx, ebx
+        call loc_95742
         pop ebx
     }
 }
@@ -118,6 +142,7 @@ int main(int argc, char **argv)
     divert(loc_8BC7D, nothing);
     divert(loc_8BE4D, nothing);
     divert(loc_95EE4, nothing);
+    divert(loc_9580B, text_box);
     handles[0] = fonts[0];
     handles[1] = fonts[1];
     for (i = 0; i < 10; i++) *(uint8_t ***) (loc_13F5D3 + i * 0x26 + 0x1a) = &handles[i / 5];
@@ -130,8 +155,6 @@ int main(int argc, char **argv)
 
     while (fread(box, 2, 4, in) == 4 && fread(style, 1, 4, in) == 4 && fread(&length, 2, 1, in) == 1)
     {
-        const char *list[2];
-        uint8_t result[16];
         char *text = (char *) calloc(1, length + 1);
 
         fread(text, 1, length, in);
@@ -144,10 +167,8 @@ int main(int argc, char **argv)
         loc_199960[0] = (uint8_t *) box;
         loc_199984 = box[2];
         OPM_CreateVirtualOPM(&opm, &window, box[0], box[1], box[2], box[3]);
-        (void) list;
-        parse(text, result);
-        printf("%d 行，高 %d\n", *(uint16_t *) result, *(int32_t *) (result + 2));
-        show(&window, box[3], result);
+        box_height = box[3];
+        display(&window, text);
     }
 
     {
