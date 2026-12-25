@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from albion import encoding, formats  # noqa: E402
 
 LIBS = ROOT / "original/cd/XLDLIBS"
+BLACK = 192
+LEFT = 271
 SAMPLES = [
     # x, y, 宽, 高, 字体组, 样式, 对齐, 墨色, 文字
     (12, 8, 336, 80, 0, 0, 0, 1,
@@ -24,6 +26,7 @@ SAMPLES = [
     (190, 120, 160, 20, 0, 1, 2, 1, "赖纳·霍夫施特 HP 24/30"),
     (190, 134, 160, 24, 0, 0, 3, 2, "Tom Driscoll carries 12 daggers and a torch."),
     (12, 140, 160, 16, 0, 0, 0, 1, "真的要开始新游戏吗？"),
+    (190, 146, 160, 14, 1, 0, 0, 1, "由于反对，第14次引入"),
     (12, 170, 336, 60, 1, 0, 0, 1, "多伦多号 NED 终端：航行状态正常。预计 72 小时后进入轨道，所有人员请返回岗位。"),
     (12, 206, 336, 24, 1, 2, 0, 1, "访问受限"),
 ]
@@ -36,23 +39,37 @@ def main():
     pal = bytearray(formats.read_xld((LIBS / "PALETTE0.XLD").read_bytes())[0].ljust(768, b"\0"))
     pal[576:768] = (LIBS / "PALETTE.000").read_bytes()
     back = bytes((208 + (x // 40 + y // 40) % 2) if y > 164 else 200 for y in range(240) for x in range(360))
+    # 黑底一块：文字阴影也是黑色，旧文字最容易在这里误判
+    back = bytes(BLACK if 128 <= i // 360 < 162 and i % 360 >= 185 else v for i, v in enumerate(back))
     fonts = b"".join(f[:7104] for f in formats.read_xld((LIBS / "FONTS0.XLD").read_bytes()))
     data = bytearray(back + pal + fonts)
     for x, y, w, h, group, style, align, ink, text in SAMPLES:
         raw = encoding.encode(text, slots)
         data += struct.pack("<4h4BH", x, y, w, h, group, style, align, ink, len(raw)) + raw
     prefix.with_suffix(".in").write_bytes(data)
-    run = subprocess.run([str(exe), str(prefix.with_suffix(".in")), str(prefix.with_suffix(".raw"))],
-                         cwd=fontdir, capture_output=True, timeout=30)
-    print(run.stdout.decode("utf8", "replace"), run.stderr.decode("utf8", "replace"), "退出码", run.returncode)
-    # 终端字体的“NED”和“72”保留原版像素字，共 225 点；更多说明有文字没换成清晰字形
-    if run.returncode or "文字层：1，还原后与背景不同的像素：225" not in run.stdout.decode("utf8", "replace"):
-        raise SystemExit(1)
-    raw = prefix.with_suffix(".raw").read_bytes()
+    source, output = prefix.with_suffix(".in"), prefix.with_suffix(".raw")
+
+    def draw(*mode):
+        run = subprocess.run([str(exe), str(source), str(output), *mode], cwd=fontdir, capture_output=True, timeout=60)
+        report = run.stdout.decode("utf8", "replace")
+        if run.returncode:
+            raise SystemExit(f"{report}{run.stderr.decode('utf8', 'replace')}退出码 {run.returncode}")
+        return report, output.read_bytes()
+
+    report, expected = draw("fresh")
+    print(report)
+    # 终端字体的西文字母和数字保留原版像素字，这里共 LEFT 点；更多说明有文字没换成清晰字形
+    if f"文字层：1，还原后与背景不同的像素：{LEFT}\n" not in report.replace("\r", ""):
+        raise SystemExit("有文字没有换成清晰字形")
+    _, raw = draw()
+    changed = sum(raw[i:i + 3] != expected[i:i + 3] for i in range(0, 1440 * 960 * 3, 3))
+    print(f"旧文字擦掉后残留 {changed} 个高分辨率像素")
     Image.frombytes("RGB", (1440, 960), raw[:1440 * 960 * 3]).save(prefix.with_suffix(".png"))
     low = Image.frombytes("P", (360, 240), raw[1440 * 960 * 3:])
     low.putpalette(bytes(pal))
     low.convert("RGB").resize((1440, 960), 0).save(prefix.with_name(prefix.name + "_low.png"))
+    if changed:
+        raise SystemExit("旧文字留下了残影")
 
 
 if __name__ == "__main__":

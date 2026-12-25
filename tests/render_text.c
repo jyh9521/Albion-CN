@@ -1,6 +1,7 @@
 /* 离线检查：不启动游戏，只调用重编译代码里的排版和写字函数，把结果存成原始 RGB 图片。
  *
- * 用法：render_text <输入文件> <输出文件>
+ * 用法：render_text <输入文件> <输出文件> [fresh]
+ * 默认先在同一位置写一遍别的文字再擦掉，模拟连续翻页；加 fresh 则跳过这一步，两者结果应完全相同。
  * 输入：360*240 字节背景，256*3 字节调色板，2 份 7104 字节字体，然后若干段文字：
  *       int16 x、y、宽、高，uint8 字体组、样式、对齐、墨色，uint16 长度，文字。
  * 输出：1440x960 RGB；标准输出给出每段的行数和高度。
@@ -104,6 +105,23 @@ static void display(OPM_Struct *opm, const char *text)
     }
 }
 
+/* 用普通字体写满一行“新闻快讯”，内容与随后的文字不同 */
+static void old_text(OPM_Struct *opm, int16_t *box, int style, uint8_t *ink)
+{
+    OPM_Struct window;
+    char text[] = "\xd0\xc2\xce\xc5\xbf\xec\xd1\xb6" "14 HP 72 " "\xd0\xc2\xce\xc5\xbf\xec\xd1\xb6";
+
+    memset(ink, 0, 12);
+    *(uint16_t *) (ink + 0) = 6;
+    *(uint8_t **) (ink + 6) = loc_13F74F;
+    ink[11] = style;
+    loc_199960[0] = (uint8_t *) box;
+    loc_199984 = box[2];
+    OPM_CreateVirtualOPM(opm, &window, box[0], box[1], box[2], box[3]);
+    box_height = box[3];
+    display(&window, text);
+}
+
 static int widget_key(void *window, uint8_t *widget, int key)
 {
     /* 直接验证 C 部分的键入规则 */
@@ -129,7 +147,7 @@ int main(int argc, char **argv)
     uint8_t style[4];
     uint16_t length;
 
-    if (argc != 3 || !CN_Init() || (in = fopen(argv[1], "rb")) == NULL) return 1;
+    if (argc < 3 || !CN_Init() || (in = fopen(argv[1], "rb")) == NULL) return 1;
     fread(back, 1, sizeof(back), in);
     fread(pal, 1, sizeof(pal), in);
     fread(fonts, 1, sizeof(fonts), in);
@@ -152,6 +170,20 @@ int main(int argc, char **argv)
     loc_19997C = 0;
     loc_199982 = 0;
     loc_199880[0] = ink_ptr;
+
+    if (argc == 3)
+    {
+        /* 每一段都先在亮背景上写黄色的旧文字，画完后整屏换成新背景 */
+        long start = ftell(in);
+        memset(frame, 200, sizeof(frame));
+        while (fread(box, 2, 4, in) == 4 && fread(style, 1, 4, in) == 4 && fread(&length, 2, 1, in) == 1)
+        {
+            fseek(in, length, SEEK_CUR);
+            old_text(&opm, box, style[1], ink);
+        }
+        fseek(in, start, SEEK_SET);
+        memcpy(frame, back, sizeof(frame));
+    }
 
     while (fread(box, 2, 4, in) == 4 && fread(style, 1, 4, in) == 4 && fread(&length, 2, 1, in) == 1)
     {

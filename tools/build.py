@@ -19,7 +19,9 @@ from albion.build import Writer  # noqa: E402
 from albion.cdimage import CdImage  # noqa: E402
 
 CD = "ALBIONCD"
-SETTINGS = {"Display_ScaledWidth": "1280", "Display_ScaledHeight": "960"}
+SETTINGS = {"Display_ScaledWidth": "1280", "Display_ScaledHeight": "960",
+            # 游戏自己画指针，窗口里不再叠一个系统指针
+            "Display_MouseCursor": "none"}
 
 
 def main():

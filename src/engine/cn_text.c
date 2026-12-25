@@ -4,6 +4,7 @@
  * 低分辨率占位字，同时记下它的位置、画前和画后的像素。显示时把画面与记录比对，
  * 仍与占位字一致的地方还原成背景，再在 4 倍分辨率的文字层上画出清晰字形。
  * 光标、弹出窗口等盖住文字时像素不再一致，文字层会自动让开。
+ * 判断文字是否还在时，笔画和周围的背景都要对得上。阴影不算：它是黑色，和暗背景分不开。
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -34,10 +35,10 @@ typedef struct {
     int next;
     uint32_t glyph;
     int16_t x0, y0, x1, y1;         /* 单元内未被裁掉的范围 */
-    int16_t ink_count;
     uint16_t ink, shadow;
     uint8_t w, h, style, top, bold, live;
     uint8_t bg[CELL * CELL], post[CELL * CELL];
+    uint8_t solid[CELL * CELL];     /* 属于笔画的像素 */
 } Stamp;
 
 /* 颜色表：每种墨色 7 级，1 到 6 由字形使用 */
@@ -221,11 +222,45 @@ static int new_stamp(void)
     return oldest;
 }
 
+/* 笔画、背景各对上多少，够不够说明文字还在 */
+typedef struct { int ink, ink_hit, back, back_hit; } Match;
+
+static void match_pixel(Match *m, const Stamp *s, int k, int same)
+{
+    if (s->solid[k]) { m->ink++; m->ink_hit += same; }
+    else if (s->post[k] == s->bg[k]) { m->back++; m->back_hit += same; }
+}
+
+static int still_there(const Match *m)
+{
+    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * SHOW_PERCENT;
+}
+
+/* 标出笔画像素，返回个数。分不出笔画和阴影时，所有画过的像素都算。 */
+static int find_solid(Stamp *s)
+{
+    uint8_t ink[256] = { 0 };
+    int shade, pass, x, y, count = 0;
+
+    for (shade = 1; shade <= 6; shade++) ink[loc_13F782[(s->ink & 0xff) * 7 + shade]] = 1;
+    if (s->shadow != NO_SHADOW)
+        for (shade = 1; shade <= 6; shade++) ink[loc_13F782[(s->shadow & 0xff) * 7 + shade]] = 0;
+    for (pass = 0; pass < 2 && count == 0; pass++)
+        for (y = s->y0; y < s->y1; y++)
+            for (x = s->x0; x < s->x1; x++)
+            {
+                int k = y * CELL + x;
+                s->solid[k] = s->post[k] != s->bg[k] && (pass || ink[s->post[k]]);
+                count += s->solid[k];
+            }
+    return count;
+}
+
 /* 存入一条记录。同一位置的同一个字只留最新的一条。 */
 static void push_stamp(const Stamp *source)
 {
     Stamp *s;
-    int i, x, y, index, ink = 0;
+    int i, x, y, index;
     Stamp fresh = *source;
 
     for (i = hash_head[hash_of(fresh.addr)]; i != -1; )
@@ -247,15 +282,11 @@ static void push_stamp(const Stamp *source)
         i = next;
     }
 
-    for (y = fresh.y0; y < fresh.y1; y++)
-        for (x = fresh.x0; x < fresh.x1; x++)
-            if (fresh.post[y * CELL + x] != fresh.bg[y * CELL + x]) ink++;
-    if (ink == 0) return;
+    if (find_solid(&fresh) == 0) return;
 
     index = new_stamp();
     s = &stamps[index];
     *s = fresh;
-    s->ink_count = ink;
     s->seq = ++sequence;
     s->live = 1;
     s->next = hash_head[hash_of(s->addr)];
@@ -353,16 +384,16 @@ void CCALL CN_GlyphBegin(OPM_Struct *opm, int32_t x, int32_t y, const uint8_t *f
     pending_ok = 0;
     if (font_file == NULL) return;
     for (code = 0x21; code < 0x7f; code++) if (map[code - 0x20] == glyph) break;
-    if (code >= 0x7f) return;
     memset(&pending, 0, offsetof(Stamp, bg));
     size = (h == 8) ? 0 : (w == 8) ? 1 : 2;
     pending.style = font >= loc_13F691;
     pending.bold = word_at(font + 6) > 1 && size < 2;
     pending.top = size > 0;
-    pending.glyph = font_file->latin[pending.style][size][code];
+    /* 没有清晰字形的字母保留原样，但也要记下来，免得被同一位置的旧记录改写 */
+    pending.glyph = (code < 0x7f) ? font_file->latin[pending.style][size][code] : 0;
+    if (glyph_blob(pending.glyph) == NULL) pending.glyph = 0;
     pending.ink = ink;
     pending.shadow = shadow;
-    if (glyph_blob(pending.glyph) == NULL) return;
     y += (int16_t) loc_1892A8 - word_at(font + 10);
     if (!place(&pending, opm, x, y, w + 2, h + 2)) return;
     SDL_LockMutex(lock);
@@ -575,7 +606,8 @@ void CN_CopyBegin(uint8_t *src, int src_stride, uint8_t *dst, int dst_stride, in
     {
         Stamp *s = &stamps[i], *m;
         ptrdiff_t delta;
-        int col, row, hit = 0;
+        int col, row;
+        Match match = { 0 };
 
         if (!s->live || s->stride != src_stride) continue;
         if (s->addr + CELL * src_stride < src || s->addr >= src + (ptrdiff_t) height * src_stride) continue;
@@ -595,9 +627,10 @@ void CN_CopyBegin(uint8_t *src, int src_stride, uint8_t *dst, int dst_stride, in
             for (x = m->x0; x < m->x1; x++)
             {
                 int k = y * CELL + x;
-                if (s->post[k] != s->bg[k] && s->addr[y * src_stride + x] == s->post[k]) hit++;
+                match_pixel(&match, s, k, s->addr[y * src_stride + x] == s->post[k]);
             }
-        if (hit * 100 < s->ink_count * SHOW_PERCENT) continue;
+        /* 滚动时只复制了半个字，按复制到的部分计算 */
+        if (!still_there(&match)) continue;
         m->addr = dst + (ptrdiff_t) row * dst_stride + col;
         m->stride = dst_stride;
         move_count++;
@@ -692,6 +725,7 @@ static int newest_first(const void *a, const void *b)
 int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, const uint32_t *palette)
 {
     static Visible *list;
+    static uint8_t kept[360 * 240];     /* 已确认是原样保留的字母，旧记录不得改动 */
     static int drawn;
     int i, count = 0, any = 0;
 
@@ -722,26 +756,35 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
         count++;
     }
     qsort(list, count, sizeof(Visible), newest_first);
+    memset(kept, 0, sizeof(kept));
 
     /* 从最新的字开始逐层揭掉占位像素 */
     for (i = 0; i < count; i++)
     {
         Visible *v = &list[i];
         Stamp *s = &stamps[v->index];
-        int x, y, hit = 0;
+        int x, y;
+        Match match = { 0 };
 
         v->shown = 0;
         for (y = s->y0; y < s->y1; y++)
         {
-            const uint8_t *row = screen + (v->y + y) * 360 + v->x;
+            int at = (v->y + y) * 360 + v->x;
             for (x = s->x0; x < s->x1; x++)
             {
                 int k = y * CELL + x;
-                v->ok[k] = row[x] == s->post[k];
-                if (v->ok[k] && s->post[k] != s->bg[k]) hit++;
+                v->ok[k] = screen[at + x] == s->post[k] && !kept[at + x];
+                match_pixel(&match, s, k, v->ok[k]);
             }
         }
-        if (hit * 100 < s->ink_count * SHOW_PERCENT) continue;
+        if (!still_there(&match)) continue;
+        if (s->glyph == 0)
+        {
+            for (y = s->y0; y < s->y1; y++)
+                for (x = s->x0; x < s->x1; x++)
+                    if (v->ok[y * CELL + x] && s->post[y * CELL + x] != s->bg[y * CELL + x]) kept[(v->y + y) * 360 + v->x + x] = 1;
+            continue;
+        }
         v->shown = 1;
         for (y = s->y0; y < s->y1; y++)
         {

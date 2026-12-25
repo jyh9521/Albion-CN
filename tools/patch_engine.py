@@ -51,6 +51,12 @@ static int CN_WindowShown;
 extern uint32_t CN_Layer[];
 extern int CN_TextVisible;
 '''),
+# 窗口线程必须是单线程 COM，否则 Windows 不给它文字输入接口，中文输入法收不到按键
+('    Game_InitThreadConcurency();\n}\n\nvoid Game_InitThreadConcurency(void)', '''    if (thread_concurency_libs == 1) dyn_RoInitialize(0); // RO_INIT_SINGLETHREADED
+    else if (thread_concurency_libs == 2) dyn_CoInitializeEx(NULL, 2); // COINIT_APARTMENTTHREADED
+}
+
+void Game_InitThreadConcurency(void)'''),
 ('static void Game_Display_Destroy(int post)\n{\n', '''static void Game_Display_Destroy(int post)
 {
     if (CN_Texture != NULL)
@@ -113,7 +119,20 @@ static void CN_UpdateInput(void)
     if (Game_Window == NULL || wanted == active) return;
     active = wanted;
     CN_Composing = 0;
-    if (wanted) SDL_StartTextInput();
+    if (wanted)
+    {
+        /* 候选窗放在画面中部的输入框下面 */
+        SDL_Rect rect;
+        int width, height;
+
+        SDL_GetWindowSize(Game_Window, &width, &height);
+        rect.x = width / 3;
+        rect.y = height / 2;
+        rect.w = width / 3;
+        rect.h = height / 12;
+        SDL_SetTextInputRect(&rect);
+        SDL_StartTextInput();
+    }
     else SDL_StopTextInput();
 }
 
