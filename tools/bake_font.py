@@ -3,7 +3,7 @@
 用法：python tools/bake_font.py --body 霞鹜文楷.ttf --tech 缝合像素.ttf --out cnfont.dat
 
 正文体用霞鹜文楷，终端体用缝合像素 12px 等宽。大字号只收 GB2312 一级字、符号和译文用到的字。
-终端体的西文和数字保留原版点阵，不收进字库。
+终端体的西文和数字也用缝合像素，横向加宽，配合原版 8 点的字距。
 """
 import argparse
 import json
@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from albion import catalog, encoding  # noqa: E402
 
 SCALE = 4
+# 原版字体把这两个字符画成性别符号，用在人物简介里
+SYMBOLS = {"$": "♂", "@": "♀"}
 MAGIC = 0x314E4341
 
 
@@ -63,6 +65,23 @@ def latin(font, char, width, wide, tall):
     glyph = big.crop(box).resize((max(1, round(ink)), max(1, round(bottom - top))), Image.LANCZOS)
     image = Image.new("L", ((8 * wide + 2) * SCALE, (8 * tall + 2) * SCALE))
     image.paste(glyph, (x, y))
+    return image
+
+
+def tech_latin(font, char):
+    """终端体的西文：和汉字同一基线，横向放宽到 4/3，在 8 点字距里居中。"""
+    ascent, descent = font.getmetrics()
+    image = Image.new("L", (10 * SCALE, 10 * SCALE))
+    draw = ImageDraw.Draw(image)
+    draw.fontmode = "1"
+    draw.text((0, (36 - ascent - descent) // 2), char, font=font, fill=255)
+    box = image.getbbox()
+    if box is None:
+        return image
+    glyph = image.crop((box[0], 0, box[2], image.height))
+    glyph = glyph.resize((glyph.width * 4 // 3, image.height), Image.NEAREST)
+    image = Image.new("L", image.size)
+    image.paste(glyph, ((8 * SCALE - glyph.width) // 2, 0))
     return image
 
 
@@ -116,7 +135,11 @@ def main():
     font = ImageFont.truetype(args.body, 200)
     for size, (wide, tall) in enumerate(((1, 1), (1, 2), (2, 2))):
         for char, width in widths.items():
-            west[0][size][ord(char)] = add(latin(font, char, width * wide, wide, tall))
+            west[0][size][ord(char)] = add(latin(font, SYMBOLS.get(char, char), width * wide, wide, tall))
+
+    font = ImageFont.truetype(args.tech, 36)
+    for code in range(0x21, 0x7f):
+        west[1][0][code] = add(tech_latin(font, SYMBOLS.get(chr(code), chr(code))))
 
     out = bytearray(struct.pack("<I", MAGIC))
     for style in offsets:

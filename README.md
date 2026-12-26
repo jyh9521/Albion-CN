@@ -32,7 +32,7 @@
 | 宽笔手写体 | 结局“剧终” | [马善政毛笔楷书](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | OFL 1.1 |
 | 藤蔓标题 | 主菜单、片头、片尾 | 手工绘制的字形，见 `src/art/title_glyphs.py` | 本项目 |
 
-终端体的西文和数字保留原版点阵。
+终端体的西文和数字也用缝合像素字体，横向加宽，配合原版的字距。
 
 ## 编译
 
@@ -44,6 +44,8 @@ python tools/bake_font.py --body LXGWWenKaiGB-Medium.ttf --tech fusion-pixel-12p
 ```
 
 `tests/render_text.py` 不启动游戏，只调用排版和写字函数，把示例文字渲染成图片。`tests/startup.c` 同样不启动游戏，只对生成的文件夹执行原版开头的三项检查：游戏目录、`SOURCE_PATH` 和光盘。
+
+编译时定义 `CN_AUTOTEST` 会得到自动操作版：窗口隐藏，从 `test.cmd` 逐行读取鼠标、键盘和截图命令，画面存进 `shots`。命令列表见 `src/engine/cn_test.c`。正式版不含这部分代码。
 
 ## 提取与检查
 
@@ -70,7 +72,7 @@ python tests/test_art.py --cd original/cd --art work/art --player <play_video.ex
 
 ## 图片文字
 
-3D 墙面、装饰和物件，2D 地图块，物品图标，战斗背景和自动地图图标里没有需要翻译的文字，飞船地面和货箱上只有数字。需要重绘的有四处，都由程序从玩家自己的文件生成，仓库不含图片：
+3D 墙面、装饰和物件，2D 地图块，物品图标，战斗背景和自动地图图标里没有需要翻译的文字，飞船地面和货箱上只有数字。需要重绘的有五处，都由程序从玩家自己的文件生成，仓库不含图片：
 
 | 位置 | 内容 | 做法 |
 | --- | --- | --- |
@@ -78,5 +80,6 @@ python tests/test_art.py --cd original/cd --art work/art --player <play_video.ex
 | `FLICS0.XLD` 18 号 | 毛笔字“The End” | 换成“剧终”，逐帧沿用原来的淡入亮度 |
 | `INTRO.SMK` 结尾 | 对话框里的一句台词 | 用开框前的画面还原字下的场景，再写中文 |
 | `CREDITS.SMK` | 石牌上的职务 | 从十七块石牌取出没有字的石面，写上中文职务，人名保留原文 |
+| `MAIN.EXE` 内的按钮 | 角色画面的“EXIT” | 游戏启动时把字母补成按钮底色，再写“退出”，普通、按下、选中三种状态都处理 |
 
 片头标题上的红光、水球光效和移动轨迹保持原样，只替换标题本身。视频的调色板和声音数据不变。

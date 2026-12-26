@@ -45,6 +45,11 @@ C_PATCHES = {
 ('#include "input.h"\n', '''#include "input.h"
 #include "cn_text.h"
 
+#if defined(CN_AUTOTEST)
+/* 自动测试在后台运行：不显示窗口，也不挪动真正的鼠标 */
+#define SDL_ShowWindow(window) SDL_HideWindow(window)
+#define SDL_WarpMouseInWindow(window, x, y) ((void) 0)
+#endif
 static SDL_Texture *CN_Texture;
 static int CN_Composing;
 static int CN_WindowShown;
@@ -138,7 +143,7 @@ static void CN_UpdateInput(void)
 
 static void Game_Event_Loop(void)
 {'''),
-('        NumEvents = SDL_PeepEvents(', '        CN_UpdateInput();\n        CN_PointerUpdate();\n        NumEvents = SDL_PeepEvents('),
+('        NumEvents = SDL_PeepEvents(', '        CN_UpdateInput();\n        CN_PointerUpdate();\n#if defined(CN_AUTOTEST)\n        CN_TestUpdate();\n#endif\n        NumEvents = SDL_PeepEvents('),
 ('            case SDL_KEYDOWN:\n            case SDL_KEYUP:\n                if (!event', '''            case SDL_TEXTEDITING:
                 CN_Composing = event.edit.text[0] != 0;
                 break;
@@ -154,7 +159,7 @@ static void Game_Event_Loop(void)
             case SDL_KEYUP:
                 if (!VK_Visible && CN_FilterKey(&event.key)) break;
                 if (!event'''),
-('                            VirtualKeyboard_Draw();\n', '                            CN_DrawLayer();\n                            VirtualKeyboard_Draw();\n'),
+('                            VirtualKeyboard_Draw();\n', '                            CN_DrawLayer();\n                            VirtualKeyboard_Draw();\n#if defined(CN_AUTOTEST)\n                            CN_TestPresent();\n#endif\n'),
 ('    if ( SDL_Init (SDL_INIT_VIDEO) != 0 )', '    SDL_SetHint("SDL_IME_SHOW_UI", "1");\n    if ( SDL_Init (SDL_INIT_VIDEO) != 0 )'),
 ('    Game_BuildRTable();\n\n    if ((sizeof', '''    if (!CN_Init())
     {
@@ -340,6 +345,38 @@ ret 0xc
 
 """
 
+# 图片按钮：照常画图，再补上文字
+BUTTON = """cn_draw_button:
+pushad
+push dword [esp+0x28]
+push dword [esp+0x28]
+call loc_7014A
+popad
+pushad
+push dword [esp+0x28]
+push ebx
+push edx
+push eax
+call CN_Button
+add esp, 16
+popad
+ret 8
+
+"""
+
+# 投影：edi 目标，esi 换色表，ecx 宽，edx 高，ebx 行尾到下一行的距离
+SHADE = """pushad
+add ebx, ecx
+push ebx
+push edx
+push ecx
+push esi
+push edi
+call CN_Shade
+add esp, 20
+popad
+"""
+
 # 画指针：先问要不要交给系统显示，要的话只留背景
 POINTER = """cn_draw_pointer:
 pushad
@@ -356,12 +393,12 @@ ret
 """
 
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
-         "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved"]
+         "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
 TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7", "loc_95742", "loc_9580B",
         "cn_draw_pointer", "loc_137CBC",         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
-DATA = ["loc_13F691", "loc_13F782", "loc_1892A8"]
+DATA = ["loc_13F691", "loc_13F782", "loc_1892A8", "loc_13F5F9", "loc_138A90"]
 
 
 def replace_once(text, old, new, where):
@@ -412,6 +449,18 @@ def patch_asm(folder):
     for i in draws:
         edits[i] = "call cn_draw_glyph"
 
+    images = [i for i in range(where["loc_7AA5A"], where["loc_7B85E"]) if lines[i] == "call loc_7014A"]
+    if len(images) != 8:
+        raise SystemExit(f"图片按钮：找到 {len(images)} 处，应为 8 处")
+    for i in images:
+        edits[i] = "call cn_draw_button"
+
+    # 弹出窗口的投影：先记下被压暗的文字
+    shades = [i for i, line in enumerate(lines) if line == "call loc_E14BB"]
+    if len(shades) != 1:
+        raise SystemExit(f"投影：找到 {len(shades)} 处，应为 1 处")
+    edits[shades[0]] = SHADE + lines[shades[0]]
+
     blits = [i for i, line in enumerate(lines) if line == "call loc_100000"]
     if len(blits) != 3:
         raise SystemExit(f"鼠标指针：找到 {len(blits)} 处，应为 3 处")
@@ -440,7 +489,7 @@ def patch_asm(folder):
     head = where["loc_9308F"]
     while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
         head -= 1
-    out[head] = DRAW + POINTER + out[head]
+    out[head] = DRAW + POINTER + BUTTON + out[head]
     (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
 
     data = {}
@@ -473,7 +522,7 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     sr = Path(sys.argv[1]).resolve()
-    for name in ("cn_text.c", "cn_text.h", "cn_log.c", "cn_pointer.c"):
+    for name in ("cn_text.c", "cn_text.h", "cn_log.c", "cn_pointer.c", "cn_button.c", "cn_test.c"):
         # 加上 BOM，编译器才会按 UTF-8 读取中文注释
         (sr / SUB / name).write_bytes(BOM + (ROOT / "src/engine" / name).read_bytes())
     patch_c(sr)

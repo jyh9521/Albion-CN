@@ -25,7 +25,9 @@ static LONG WINAPI CN_Crashed(EXCEPTION_POINTERS *info)
     ReadProcessMemory(GetCurrentProcess(), (const void *)c->Esp, stack, sizeof(stack), &got);
     for (i = 0; i < (int)(got / 4); i++) fprintf(stderr, "%08x%c", stack[i], i % 8 == 7 ? '\n' : ' ');
     fflush(stderr);
+#if !defined(CN_AUTOTEST)
     MessageBoxW(NULL, L"游戏意外停止。\n请把游戏文件夹里的 runlog.txt 发给汉化作者。", L"阿尔比恩", MB_OK | MB_ICONERROR);
+#endif
     return EXCEPTION_EXECUTE_HANDLER;
 }
 

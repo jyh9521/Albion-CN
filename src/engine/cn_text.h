@@ -26,6 +26,12 @@ const char * CCALL CN_Alias(const char *word);
 void CCALL CN_Backspace(uint8_t *widget);
 uint32_t CCALL CN_InputFits(uint8_t *widget, uint32_t byte);
 
+void CCALL CN_Shade(uint8_t *area, const uint8_t *table, int32_t width, int32_t height, int32_t stride);
+
+/* EXIT 按钮，定义在 cn_button.c */
+void CN_ButtonInit(void);
+void CCALL CN_Button(OPM_Struct *opm, int32_t x, int32_t y, const uint8_t *image);
+
 /* 由画面代码调用 */
 void CN_NewSurface(uint8_t *buffer, int width, int height);
 void CN_DeleteSurface(uint8_t *buffer, unsigned int size);
@@ -46,6 +52,10 @@ uint32_t CCALL CN_PointerDraw(const uint8_t *pointer);
 void CCALL CN_PointerHide(void);
 void CCALL CN_PointerMoved(void);
 void CN_PointerUpdate(void);
+
+/* 自动测试，定义在 cn_test.c */
+void CN_TestUpdate(void);
+void CN_TestPresent(void);
 
 /* 输入法：把 UTF-8 文本转成游戏编码，返回字节数 */
 int CN_FromUTF8(const char *text, uint8_t *out, int size);

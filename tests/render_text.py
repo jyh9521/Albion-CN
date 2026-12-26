@@ -16,7 +16,6 @@ from albion import encoding, formats  # noqa: E402
 
 LIBS = ROOT / "original/cd/XLDLIBS"
 BLACK = 192
-LEFT = 271
 SAMPLES = [
     # x, y, 宽, 高, 字体组, 样式, 对齐, 墨色, 文字
     (12, 8, 336, 80, 0, 0, 0, 1,
@@ -58,8 +57,7 @@ def main():
 
     report, expected = draw("fresh")
     print(report)
-    # 终端字体的西文字母和数字保留原版像素字，这里共 LEFT 点；更多说明有文字没换成清晰字形
-    if f"文字层：1，还原后与背景不同的像素：{LEFT}\n" not in report.replace("\r", ""):
+    if "文字层：1，还原后与背景不同的像素：0\n" not in report.replace("\r", ""):
         raise SystemExit("有文字没有换成清晰字形")
     _, raw = draw()
     changed = sum(raw[i:i + 3] != expected[i:i + 3] for i in range(0, 1440 * 960 * 3, 3))

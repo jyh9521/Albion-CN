@@ -39,6 +39,8 @@ typedef struct {
     uint8_t w, h, style, top, bold, live;
     uint8_t bg[CELL * CELL], post[CELL * CELL];
     uint8_t solid[CELL * CELL];     /* 属于笔画的像素 */
+    const uint8_t *table;           /* 弹出窗口的投影等把文字压暗时用的换色表，没有则为 NULL */
+    uint8_t dark[CELL * CELL];      /* 像素被压暗的次数 */
 } Stamp;
 
 /* 颜色表：每种墨色 7 级，1 到 6 由字形使用 */
@@ -143,6 +145,7 @@ int CN_Init(void)
         return 0;
     }
     load_aliases();
+    CN_ButtonInit();
     return 1;
 }
 
@@ -223,17 +226,19 @@ static int new_stamp(void)
 }
 
 /* 笔画、背景各对上多少，够不够说明文字还在 */
-typedef struct { int ink, ink_hit, back, back_hit; } Match;
+typedef struct { int ink, ink_hit, back, back_hit, dark, dark_hit; } Match;
 
 static void match_pixel(Match *m, const Stamp *s, int k, int same)
 {
+    if (s->dark[k] && s->solid[k]) { m->dark++; m->dark_hit += same; }
     if (s->solid[k]) { m->ink++; m->ink_hit += same; }
     else if (s->post[k] == s->bg[k]) { m->back++; m->back_hit += same; }
 }
 
 static int still_there(const Match *m)
 {
-    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * SHOW_PERCENT;
+    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * SHOW_PERCENT
+        && m->dark_hit * 100 >= m->dark * SHOW_PERCENT;
 }
 
 /* 标出笔画像素，返回个数。分不出笔画和阴影时，所有画过的像素都算。 */
@@ -267,7 +272,7 @@ static void push_stamp(const Stamp *source)
     {
         Stamp *old = &stamps[i];
         int next = old->next;
-        if (old->addr == fresh.addr && old->stride == fresh.stride && old->glyph == fresh.glyph && old->w == fresh.w && old->h == fresh.h)
+        if (old->addr == fresh.addr && old->stride == fresh.stride && old->glyph == fresh.glyph && old->table == fresh.table && old->w == fresh.w && old->h == fresh.h)
         {
             /* 没有先擦除就重画时，画前的像素里还是上一次的占位字 */
             for (y = fresh.y0; y < fresh.y1; y++)
@@ -282,7 +287,8 @@ static void push_stamp(const Stamp *source)
         i = next;
     }
 
-    if (find_solid(&fresh) == 0) return;
+    /* 压暗后的颜色分不出笔画，沿用压暗前的判断 */
+    if (fresh.table == NULL && find_solid(&fresh) == 0) return;
 
     index = new_stamp();
     s = &stamps[index];
@@ -318,6 +324,54 @@ static int place(Stamp *s, OPM_Struct *opm, int x, int y, int w, int h)
     s->stride = opm->stride;
     s->addr = (uint8_t *) opm->buffer + y * opm->stride + x;
     return 1;
+}
+
+/* 画面的一块区域即将按换色表压暗：给里面的文字另存一份压暗后的记录。
+ * 原记录保留，窗口关闭、背景放回以后仍然有效。 */
+void CCALL CN_Shade(uint8_t *area, const uint8_t *table, int32_t width, int32_t height, int32_t stride)
+{
+    static Stamp dark;
+    uint32_t newest = sequence;
+    uintptr_t page = ((uintptr_t) area - CELL * stride - CELL) >> 12, last = ((uintptr_t) area + (ptrdiff_t) height * stride) >> 12;
+    int i, x, y;
+
+    if (stamps == NULL || sequence == 0 || stride < width) return;
+    while (page <= last && pages[page] == 0) page++;
+    if (page > last) return;
+
+    SDL_LockMutex(lock);
+    for (i = 0; i < MAX_STAMPS; i++)
+    {
+        const Stamp *s = &stamps[i];
+        ptrdiff_t delta;
+        int row, col, changed = 0;
+        Match match = { 0 };
+
+        if (!s->live || s->glyph == 0 || s->stride != stride || (int32_t) (s->seq - newest) > 0) continue;
+        if (s->addr + CELL * stride < area || s->addr >= area + (ptrdiff_t) height * stride) continue;
+        delta = s->addr - area + CELL * stride + CELL;
+        row = (int) (delta / stride) - CELL;
+        col = (int) (delta % stride) - CELL;
+        if (col >= width || col + s->w <= 0 || row >= height || row + s->h <= 0) continue;
+        for (y = s->y0; y < s->y1; y++)
+            for (x = s->x0; x < s->x1; x++) match_pixel(&match, s, y * CELL + x, s->addr[y * stride + x] == s->post[y * CELL + x]);
+        if (!still_there(&match)) continue;
+
+        dark = *s;
+        dark.table = table;
+        for (y = s->y0; y < s->y1; y++)
+            for (x = s->x0; x < s->x1; x++)
+            {
+                int k = y * CELL + x;
+                if (x + col < 0 || x + col >= width || y + row < 0 || y + row >= height) continue;
+                dark.bg[k] = table[dark.bg[k]];
+                dark.post[k] = table[dark.post[k]];
+                dark.dark[k]++;
+                changed = 1;
+            }
+        if (changed) push_stamp(&dark);
+    }
+    SDL_UnlockMutex(lock);
 }
 
 /* ---- 重编译代码的入口 ---- */
@@ -699,17 +753,19 @@ static void draw_stamp(const Stamp *s, const uint8_t *ok, int px, int py, uint32
         for (y = 0; y < height; y++)
         {
             int ly = y / CN_SCALE, gy = pass ? y : y - offset, shade;
-            uint32_t color;
+            uint8_t index;
 
             if (ly < s->y0 || ly >= s->y1 || gy < 0) continue;
             shade = row_shade[s->style][s->top ? gy / 2 : gy];
-            color = palette[shade_color(pass ? s->ink : s->shadow, shade)];
+            index = shade_color(pass ? s->ink : s->shadow, shade);
             for (x = s->x0 * CN_SCALE; x < s->x1 * CN_SCALE && x < width; x++)
             {
-                int v;
-                if (!ok[ly * CELL + x / CN_SCALE]) continue;
+                int v, n, k = ly * CELL + x / CN_SCALE;
+                uint8_t color = index;
+                if (!ok[k]) continue;
                 v = coverage(blob, pass ? x : x - offset, gy, bold);
-                if (v) blend(&layer[(py * CN_SCALE + y) * CN_LAYER_WIDTH + px * CN_SCALE + x], color, v * 17);
+                for (n = s->dark[k]; n > 0; n--) color = s->table[color];
+                if (v) blend(&layer[(py * CN_SCALE + y) * CN_LAYER_WIDTH + px * CN_SCALE + x], palette[color], v * 17);
             }
         }
 }
