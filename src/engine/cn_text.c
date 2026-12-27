@@ -331,50 +331,114 @@ static int place(Stamp *s, OPM_Struct *opm, int x, int y, int w, int h)
     return 1;
 }
 
+/* 区域里仍然看得到的一条记录 */
+typedef struct { uint32_t seq; int index, col, row, x0, y0, x1, y1; } Found;
+
+static int found_newest_first(const void *a, const void *b)
+{
+    int32_t d = (int32_t) (((const Found *) b)->seq - ((const Found *) a)->seq);
+    return (d > 0) - (d < 0);
+}
+
+/* 找出区域里仍然看得到的文字，从新到旧排列。
+ * 像素先由最新的字认领，旧字只能用剩下的，免得碰巧相似的旧字被当成还在。 */
+static int find_visible(const uint8_t *area, int stride, int width, int height, Found **result)
+{
+    static Found *found;
+    static uint8_t *claimed;
+    static size_t claimed_size;
+    size_t need = (size_t) width * height;
+    int i, x, y, count = 0, kept = 0;
+
+    if (found == NULL) found = (Found *) malloc(MAX_STAMPS * sizeof(Found));
+    if (found == NULL) return 0;
+    for (i = 0; i < MAX_STAMPS; i++)
+    {
+        const Stamp *s = &stamps[i];
+        Found *f = &found[count];
+        ptrdiff_t delta;
+
+        if (!s->live || s->stride != stride) continue;
+        if (s->addr + CELL * stride < area || s->addr >= area + (ptrdiff_t) height * stride) continue;
+        delta = s->addr - area + CELL * stride + CELL;
+        f->row = (int) (delta / stride) - CELL;
+        f->col = (int) (delta % stride) - CELL;
+        /* 只复制了半个字时，按落在区域里的部分计算 */
+        f->x0 = (s->x0 + f->col < 0) ? -f->col : s->x0;
+        f->y0 = (s->y0 + f->row < 0) ? -f->row : s->y0;
+        f->x1 = (s->x1 + f->col > width) ? width - f->col : s->x1;
+        f->y1 = (s->y1 + f->row > height) ? height - f->row : s->y1;
+        if (f->x0 >= f->x1 || f->y0 >= f->y1) continue;
+        f->seq = s->seq;
+        f->index = i;
+        count++;
+    }
+    if (count == 0) return 0;
+    if (need > claimed_size)
+    {
+        uint8_t *more = (uint8_t *) realloc(claimed, need);
+        if (more == NULL) return 0;
+        claimed = more;
+        claimed_size = need;
+    }
+    memset(claimed, 0, need);
+    qsort(found, count, sizeof(Found), found_newest_first);
+    for (i = 0; i < count; i++)
+    {
+        const Found f = found[i];
+        const Stamp *s = &stamps[f.index];
+        Match match = { 0 };
+
+        for (y = f.y0; y < f.y1; y++)
+            for (x = f.x0; x < f.x1; x++)
+            {
+                int k = y * CELL + x;
+                match_pixel(&match, s, k, s->addr[y * stride + x] == s->post[k] && !claimed[(size_t) (y + f.row) * width + x + f.col]);
+            }
+        if (!still_there(&match)) continue;
+        for (y = f.y0; y < f.y1; y++)
+            for (x = f.x0; x < f.x1; x++)
+            {
+                int k = y * CELL + x;
+                if (s->post[k] != s->bg[k] && s->addr[y * stride + x] == s->post[k]) claimed[(size_t) (y + f.row) * width + x + f.col] = 1;
+            }
+        found[kept++] = f;
+    }
+    *result = found;
+    return kept;
+}
+
 /* 画面的一块区域即将按换色表压暗：给里面的文字另存一份压暗后的记录。
  * 原记录保留，窗口关闭、背景放回以后仍然有效。 */
 void CCALL CN_Shade(uint8_t *area, const uint8_t *table, int32_t width, int32_t height, int32_t stride)
 {
     static Stamp dark;
-    uint32_t newest = sequence;
     uintptr_t page = ((uintptr_t) area - CELL * stride - CELL) >> 12, last = ((uintptr_t) area + (ptrdiff_t) height * stride) >> 12;
+    Found *found;
     int i, x, y;
 
-    if (stamps == NULL || sequence == 0 || stride < width) return;
+    if (stamps == NULL || sequence == 0 || stride < width || width <= 0 || height <= 0) return;
     while (page <= last && pages[page] == 0) page++;
     if (page > last) return;
 
     SDL_LockMutex(lock);
-    for (i = 0; i < MAX_STAMPS; i++)
+    /* 从旧到新存，保持原来的先后次序 */
+    for (i = find_visible(area, stride, width, height, &found) - 1; i >= 0; i--)
     {
-        const Stamp *s = &stamps[i];
-        ptrdiff_t delta;
-        int row, col, changed = 0;
-        Match match = { 0 };
+        const Found *f = &found[i];
 
-        if (!s->live || s->glyph == 0 || s->stride != stride || (int32_t) (s->seq - newest) > 0) continue;
-        if (s->addr + CELL * stride < area || s->addr >= area + (ptrdiff_t) height * stride) continue;
-        delta = s->addr - area + CELL * stride + CELL;
-        row = (int) (delta / stride) - CELL;
-        col = (int) (delta % stride) - CELL;
-        if (col >= width || col + s->w <= 0 || row >= height || row + s->h <= 0) continue;
-        for (y = s->y0; y < s->y1; y++)
-            for (x = s->x0; x < s->x1; x++) match_pixel(&match, s, y * CELL + x, s->addr[y * stride + x] == s->post[y * CELL + x]);
-        if (!still_there(&match)) continue;
-
-        dark = *s;
+        if (stamps[f->index].glyph == 0 || stamps[f->index].seq != f->seq) continue;
+        dark = stamps[f->index];
         dark.table = table;
-        for (y = s->y0; y < s->y1; y++)
-            for (x = s->x0; x < s->x1; x++)
+        for (y = f->y0; y < f->y1; y++)
+            for (x = f->x0; x < f->x1; x++)
             {
                 int k = y * CELL + x;
-                if (x + col < 0 || x + col >= width || y + row < 0 || y + row >= height) continue;
                 dark.bg[k] = table[dark.bg[k]];
                 dark.post[k] = table[dark.post[k]];
                 dark.dark[k]++;
-                changed = 1;
             }
-        if (changed) push_stamp(&dark);
+        push_stamp(&dark);
     }
     SDL_UnlockMutex(lock);
 }
@@ -646,10 +710,11 @@ static int move_count;
 /* 复制画面前：找出来源区域里仍然有效的占位字，算好它们在目标里的位置 */
 void CN_CopyBegin(uint8_t *src, int src_stride, uint8_t *dst, int dst_stride, int width, int height)
 {
-    int i, x, y;
+    Found *found;
+    int i, count;
 
     move_count = 0;
-    if (stamps == NULL || sequence == 0) return;
+    if (stamps == NULL || sequence == 0 || width <= 0 || height <= 0) return;
     /* 存到临时缓冲区的背景以后会原样放回，原记录仍然有效 */
     if (main_surface(src, src_stride) >= 0 && main_surface(dst, dst_stride) < 0) return;
     {
@@ -661,38 +726,18 @@ void CN_CopyBegin(uint8_t *src, int src_stride, uint8_t *dst, int dst_stride, in
     if (moves == NULL) return;
 
     SDL_LockMutex(lock);
-    for (i = 0; i < MAX_STAMPS && move_count < MAX_MOVES; i++)
+    count = find_visible(src, src_stride, width, height, &found);
+    for (i = 0; i < count && move_count < MAX_MOVES; i++)
     {
-        Stamp *s = &stamps[i], *m;
-        ptrdiff_t delta;
-        int col, row;
-        Match match = { 0 };
+        Stamp *m = &moves[move_count++];
 
-        if (!s->live || s->stride != src_stride) continue;
-        if (s->addr + CELL * src_stride < src || s->addr >= src + (ptrdiff_t) height * src_stride) continue;
-        delta = s->addr - src + CELL * src_stride + CELL;
-        row = (int) (delta / src_stride) - CELL;
-        col = (int) (delta % src_stride) - CELL;
-        if (col >= width || col + s->w <= 0 || row >= height || row + s->h <= 0) continue;
-
-        m = &moves[move_count];
-        *m = *s;
-        if (m->x0 + col < 0) m->x0 = -col;
-        if (m->y0 + row < 0) m->y0 = -row;
-        if (m->x1 + col > width) m->x1 = width - col;
-        if (m->y1 + row > height) m->y1 = height - row;
-        if (m->x0 >= m->x1 || m->y0 >= m->y1) continue;
-        for (y = m->y0; y < m->y1; y++)
-            for (x = m->x0; x < m->x1; x++)
-            {
-                int k = y * CELL + x;
-                match_pixel(&match, s, k, s->addr[y * src_stride + x] == s->post[k]);
-            }
-        /* 滚动时只复制了半个字，按复制到的部分计算 */
-        if (!still_there(&match)) continue;
-        m->addr = dst + (ptrdiff_t) row * dst_stride + col;
+        *m = stamps[found[i].index];
+        m->x0 = found[i].x0;
+        m->y0 = found[i].y0;
+        m->x1 = found[i].x1;
+        m->y1 = found[i].y1;
+        m->addr = dst + (ptrdiff_t) found[i].row * dst_stride + found[i].col;
         m->stride = dst_stride;
-        move_count++;
     }
     SDL_UnlockMutex(lock);
 }
@@ -787,10 +832,13 @@ static int newest_first(const void *a, const void *b)
 /* 画面上现有的文字，供自动测试读取。serial 为奇数时正在改写。 */
 volatile struct { uint32_t serial, count; struct { int16_t x, y, w, h, ink, dark; uint32_t glyph, seq; } item[4096]; } CN_Shown;
 
+Stamp *CN_Stamps;               /* 全部记录，查文字残影时用 */
+
 static void list_shown(const Visible *list, int count)
 {
     int i, k, n = 0;
 
+    CN_Stamps = stamps;
     CN_Shown.serial++;
     for (i = count - 1; i >= 0 && n < 4096; i--)
     {

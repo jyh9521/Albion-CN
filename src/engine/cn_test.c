@@ -69,11 +69,11 @@ int CN_TestSpeed = 1;           /* 游戏时钟的倍数 */
 
 /* 队伍位置：地图号、列、行、朝向，从 1 开始计数 */
 extern uint16_t loc_153B32[];
-/* 第一人称视角里的位置和朝向，都是 16.16 定点数：一格 512，一圈 16384，0 朝北，向左转增大 */
+/* 第一人称视角里的位置和朝向，都是 16.16 定点数：一格 256 或 512（看地图），一圈 16384，0 朝北，向左转增大 */
 extern int32_t loc_14A480, loc_14A486, loc_14A48C;
 
 static struct { int on, face, map, x, y, dir, off, bx, by, bdir; uint32_t moved; } walk;
-static uint8_t flow[65537];     /* 列 + 行 * 256；0 终点，1 至 4 上右下左。最后一字节是第一人称地图的行数，俯视图为 0 */
+static uint8_t flow[65538];     /* 列 + 行 * 256；0 终点，1 至 4 上右下左。最后两字节是第一人称地图的行数（俯视图为 0）和每格边长除以 256 */
 
 /* 第一人称视角：朝下一格的中心转身、前进 */
 static int walk_turn(int dir)
@@ -85,7 +85,8 @@ static int walk_turn(int dir)
     if (dir)
     {
         double x = walk.x + (dir == 2) - (dir == 4) - 0.5, y = walk.y + (dir == 3) - (dir == 1) - 0.5;
-        double dx = x - loc_14A480 / 65536.0 / 512, dy = y - (flow[65536] - loc_14A486 / 65536.0 / 512);
+        double size = 65536.0 * 256 * (flow[65537] ? flow[65537] : 2);
+        double dx = x - loc_14A480 / size, dy = y - (flow[65536] - loc_14A486 / size);
 
         turn = dir > 4 ? walk.face : (int) (atan2(-dx, -dy) * 16384 / 6.283185307);
         turn = (turn - (loc_14A48C >> 16)) & 16383;
