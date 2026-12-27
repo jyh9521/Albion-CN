@@ -400,12 +400,36 @@ ret
 """
 
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
-         "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved"]
+         "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved", "CN_SpritesFull"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
 TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7", "loc_95742", "loc_9580B",
         "cn_draw_pointer", "loc_137CBC",         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
 DATA = ["loc_13F691", "loc_13F782", "loc_1892A8", "loc_13F5F9", "loc_138A90", "loc_153B32", "loc_14A48C"]
+
+
+# 怪物倒下时要复制一份图像，图像位（共 1000 个）用完就复制不到，原程序没有检查，会直接崩溃。
+# 复制不到时改用怪物原来的图像，连原来的图像也没有就跳过这段动画。
+FALLING = """mov [ebp-0x10], eax
+test eax, eax
+jnz near cn_sprite_copied
+mov eax, [ebp-0x18]
+mov eax, [eax+0x1e]
+mov [ebp-0x10], eax
+push dword [loc_176D24]
+push eax
+call CN_SpritesFull
+add esp, 8
+cmp dword [ebp-0x10], 0x0
+jnz near cn_sprite_kept
+mov esp, ebp
+pop ebp
+pop edi
+pop esi
+pop ecx
+pop ebx
+ret
+cn_sprite_copied:"""
 
 
 def replace_once(text, old, new, where):
@@ -478,6 +502,14 @@ def patch_asm(folder):
     if len(moves) != 1:
         raise SystemExit(f"指针位置：找到 {len(moves)} 处，应为 1 处")
     edits[moves[0]] = lines[moves[0]] + "\n" + INSERT_CALL.format("CN_PointerMoved").rstrip("\n")
+
+    first, last = where["loc_528FC"], where["loc_5299A"]
+    copied = [i for i in range(first, last) if lines[i] == "mov [ebp-0x10], eax" and lines[i - 1] == "call loc_53AA5"]
+    kept = [i for i in range(first, last) if lines[i] == "mov [edx+0x1e], eax"]
+    if len(copied) != 1 or len(kept) != 1:
+        raise SystemExit(f"怪物倒下：找到 {len(copied)} 处和 {len(kept)} 处，应各为 1 处")
+    edits[copied[0]] = FALLING
+    edits[kept[0]] = lines[kept[0]] + "\ncn_sprite_kept:"
 
     # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
     cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]

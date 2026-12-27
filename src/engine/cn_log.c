@@ -3,6 +3,12 @@
 #include <wchar.h>
 #include "cn_text.h"
 
+/* 战斗图像位用完时记一笔。sprite 是怪物原来的图像，used 是已占用的个数 */
+void CN_SpritesFull(const void *sprite, uint32_t used)
+{
+    fprintf(stderr, "battle sprites full: sprite %p, used %u\n", sprite, (unsigned)(used & 0xffff));
+}
+
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
