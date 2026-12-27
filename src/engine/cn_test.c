@@ -86,7 +86,8 @@ static int walk_turn(int dir)
     {
         double x = walk.x + (dir == 2) - (dir == 4) - 0.5, y = walk.y + (dir == 3) - (dir == 1) - 0.5;
         double size = 65536.0 * 256 * (flow[65537] ? flow[65537] : 2);
-        double dx = x - loc_14A480 / size, dy = y - (flow[65536] - loc_14A486 / size);
+        /* 大地图的坐标会超过有符号数的范围 */
+        double dx = x - (uint32_t) loc_14A480 / size, dy = y - (flow[65536] - (uint32_t) loc_14A486 / size);
 
         turn = dir > 4 ? walk.face : (int) (atan2(-dx, -dy) * 16384 / 6.283185307);
         turn = (turn - (loc_14A48C >> 16)) & 16383;

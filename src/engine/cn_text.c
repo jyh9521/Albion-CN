@@ -22,6 +22,8 @@
 #define SHOW_PERCENT 35
 #define SMALL_INK 12
 #define SMALL_PERCENT 90
+#define SMALL_INK_PERCENT 75
+#define SURE_INK 5
 
 typedef struct {
     uint32_t magic;
@@ -36,6 +38,7 @@ typedef struct {
     uint32_t seq;
     int next;
     uint32_t glyph;
+    uint32_t seen;                  /* 最近一次确认还在画面上是第几帧 */
     int16_t x0, y0, x1, y1;         /* 单元内未被裁掉的范围 */
     uint16_t ink, shadow;
     uint8_t w, h, style, top, bold, live;
@@ -58,6 +61,7 @@ static int hash_head[HASH_SIZE];
 /* 每 4 KB 内存里的记录数，用来快速跳过不含文字的复制 */
 static uint16_t pages[1 << 20];
 static uint32_t sequence;
+static uint32_t frames;
 static SDL_mutex *lock;
 static struct { uint8_t *buffer; int height; } surfaces[MAX_SURFACES];
 static int surface_next;
@@ -212,6 +216,7 @@ static int main_surface(const uint8_t *addr, int stride)
     return -1;
 }
 
+/* 找一条空记录。没有空位时丢掉最久没见到的那条，长对话里一直显示着的人名不会被滚动的文字挤掉。 */
 static int new_stamp(void)
 {
     static int cursor;
@@ -221,7 +226,7 @@ static int new_stamp(void)
     {
         cursor = (cursor + 1) % MAX_STAMPS;
         if (!stamps[cursor].live) return cursor;
-        if (oldest < 0 || (int32_t) (stamps[cursor].seq - stamps[oldest].seq) < 0) oldest = cursor;
+        if (oldest < 0 || (int32_t) (stamps[cursor].seen - stamps[oldest].seen) < 0) oldest = cursor;
     }
     unlink_stamp(oldest);
     return oldest;
@@ -239,10 +244,17 @@ static void match_pixel(Match *m, const Stamp *s, int k, int same)
 
 static int still_there(const Match *m)
 {
-    /* 省略号、句号之类只有几个笔画像素，容易和窗口边框碰巧同色，背景要对得更严 */
-    int back = m->ink <= SMALL_INK ? SMALL_PERCENT : SHOW_PERCENT;
+    int ink = SHOW_PERCENT, back = SHOW_PERCENT;
 
-    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * back
+    if (m->ink <= SMALL_INK && (m->ink < SURE_INK || m->ink_hit < m->ink))
+    {
+        /* 省略号、句号之类只有几个笔画像素，容易和窗口边框碰巧同色，背景要对得更严；
+         * 数字彼此很像，6 能对上 8 的一半笔画，笔画也要对得更严。
+         * 笔画一个不差时不必这样：物品数量的格子边缘会被图标重画。 */
+        ink = SMALL_INK_PERCENT;
+        back = SMALL_PERCENT;
+    }
+    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * ink && m->back_hit * 100 >= m->back * back
         && m->dark_hit * 100 >= m->dark * SHOW_PERCENT;
 }
 
@@ -299,6 +311,7 @@ static void push_stamp(const Stamp *source)
     s = &stamps[index];
     *s = fresh;
     s->seq = ++sequence;
+    s->seen = frames;
     s->live = 1;
     s->next = hash_head[hash_of(s->addr)];
     hash_head[hash_of(s->addr)] = index;
@@ -396,6 +409,7 @@ static int find_visible(const uint8_t *area, int stride, int width, int height, 
                 match_pixel(&match, s, k, s->addr[y * stride + x] == s->post[k] && !claimed[(size_t) (y + f.row) * width + x + f.col]);
             }
         if (!still_there(&match)) continue;
+        stamps[f.index].seen = frames;
         for (y = f.y0; y < f.y1; y++)
             for (x = f.x0; x < f.x1; x++)
             {
@@ -874,6 +888,7 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
     if (list == NULL) return 0;
 
     SDL_LockMutex(lock);
+    frames++;
     for (i = 0; i < MAX_STAMPS; i++)
     {
         Stamp *s = &stamps[i];
@@ -915,6 +930,7 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
             }
         }
         if (!still_there(&match)) continue;
+        s->seen = frames;
         if (s->glyph == 0)
         {
             for (y = s->y0; y < s->y1; y++)

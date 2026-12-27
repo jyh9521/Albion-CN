@@ -45,6 +45,8 @@ def check_entry(entry, slots):
             yield f"{size} 字节，超过 {limit}"
     if "—" in plain:
         yield "用了破折号"
+    if plain.count("“") != plain.count("”"):
+        yield "引号不成对"
     if entry["text_role"] == "other":
         for sentence in re.findall(r"[^。！？]*[。！？]?", plain):
             if sentence.endswith("。") and not re.search("[，、]", sentence):
