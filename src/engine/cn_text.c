@@ -20,6 +20,8 @@
 #define MAX_SURFACES 16
 #define NO_SHADOW 0xffff
 #define SHOW_PERCENT 35
+#define SMALL_INK 12
+#define SMALL_PERCENT 90
 
 typedef struct {
     uint32_t magic;
@@ -237,7 +239,10 @@ static void match_pixel(Match *m, const Stamp *s, int k, int same)
 
 static int still_there(const Match *m)
 {
-    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * SHOW_PERCENT
+    /* 省略号、句号之类只有几个笔画像素，容易和窗口边框碰巧同色，背景要对得更严 */
+    int back = m->ink <= SMALL_INK ? SMALL_PERCENT : SHOW_PERCENT;
+
+    return m->ink_hit > 0 && m->ink_hit * 100 >= m->ink * SHOW_PERCENT && m->back_hit * 100 >= m->back * back
         && m->dark_hit * 100 >= m->dark * SHOW_PERCENT;
 }
 
@@ -778,6 +783,34 @@ static int newest_first(const void *a, const void *b)
     return (d > 0) - (d < 0);
 }
 
+#if defined(CN_AUTOTEST)
+/* 画面上现有的文字，供自动测试读取。serial 为奇数时正在改写。 */
+volatile struct { uint32_t serial, count; struct { int16_t x, y, w, h, ink, dark; uint32_t glyph, seq; } item[4096]; } CN_Shown;
+
+static void list_shown(const Visible *list, int count)
+{
+    int i, k, n = 0;
+
+    CN_Shown.serial++;
+    for (i = count - 1; i >= 0 && n < 4096; i--)
+    {
+        const Stamp *s = &stamps[list[i].index];
+        if (!list[i].shown) continue;
+        CN_Shown.item[n].x = list[i].x;
+        CN_Shown.item[n].y = list[i].y;
+        CN_Shown.item[n].w = s->w;
+        CN_Shown.item[n].h = s->h;
+        CN_Shown.item[n].ink = s->ink;
+        CN_Shown.item[n].dark = 0;
+        for (k = 0; k < CELL * CELL; k++) if (s->dark[k]) CN_Shown.item[n].dark = 1;
+        CN_Shown.item[n].glyph = s->glyph;
+        CN_Shown.item[n++].seq = s->seq;
+    }
+    CN_Shown.count = n;
+    CN_Shown.serial++;
+}
+#endif
+
 int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, const uint32_t *palette)
 {
     static Visible *list;
@@ -854,6 +887,9 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
             draw_stamp(&stamps[list[i].index], list[i].ok, list[i].x, list[i].y, layer, palette);
             any = 1;
         }
+#if defined(CN_AUTOTEST)
+    list_shown(list, count);
+#endif
     SDL_UnlockMutex(lock);
     drawn = any;
     return any;

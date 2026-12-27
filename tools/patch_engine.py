@@ -16,6 +16,13 @@ SUB = "games/Albion/SR-Main"
 BOM = b"\xef\xbb\xbf"
 
 C_PATCHES = {
+"Albion-timer.c": [
+("        Game_TimerTick++;\n", """#if defined(CN_AUTOTEST)
+        { extern int CN_TestSpeed; Game_TimerTick += CN_TestSpeed - 1; }
+#endif
+        Game_TimerTick++;
+"""),
+],
 "Albion-BBOPM.c": [
 ('#include "Albion-BBOPM.h"\n', '#include "Albion-BBOPM.h"\n#include "cn_text.h"\n'),
 ('    pixel_map->stride = width * bytes_per_pixel;\n',
@@ -398,7 +405,7 @@ SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
 LINE_GAP = 3
 TEST = ["loc_22D7F", "loc_22E88", "loc_22F38", "loc_82103", "loc_8B739", "loc_8B808", "loc_8BC7D", "loc_8BE4D", "loc_95EE4", "loc_96683", "loc_95BF7", "loc_95742", "loc_9580B",
         "cn_draw_pointer", "loc_137CBC",         "loc_13F5D3", "loc_13F74F", "loc_13F763", "loc_199880", "loc_199960", "loc_19997C", "loc_199982", "loc_199984"]
-DATA = ["loc_13F691", "loc_13F782", "loc_1892A8", "loc_13F5F9", "loc_138A90"]
+DATA = ["loc_13F691", "loc_13F782", "loc_1892A8", "loc_13F5F9", "loc_138A90", "loc_153B32", "loc_14A48C"]
 
 
 def replace_once(text, old, new, where):
