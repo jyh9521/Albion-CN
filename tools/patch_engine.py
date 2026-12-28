@@ -409,6 +409,32 @@ ret
 
 """
 
+# 读档时会重新建立地图改动记录和对话记录，原版不归还旧的，内存登记表只有 400 格，
+# 不退出游戏连续读档几十次后，进入大地图就会因为登记表用满而崩溃。这里先归还旧记录再读。
+RELOAD = """cn_load_changes:
+push eax
+push edx
+mov eax, [edx]
+test eax, eax
+jz short cn_load_changes_go
+call loc_20418
+cn_load_changes_go:
+pop edx
+pop eax
+jmp loc_202DE
+
+cn_load_dialogues:
+push eax
+mov eax, [loc_15E590]
+test eax, eax
+jz short cn_load_dialogues_go
+call loc_20418
+cn_load_dialogues_go:
+pop eax
+jmp loc_48670
+
+"""
+
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
          "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved", "CN_SpritesFull"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
@@ -527,6 +553,13 @@ def patch_asm(folder):
     for i in sparks:
         edits[i] = "call cn_new_particle"
 
+    for old, new, count in (("loc_202DE", "cn_load_changes", 4), ("loc_48670", "cn_load_dialogues", 2)):
+        loads = [i for i, line in enumerate(lines) if line == f"call {old}"]
+        if len(loads) != count:
+            raise SystemExit(f"读档：{old} 找到 {len(loads)} 处，应为 {count} 处")
+        for i in loads:
+            edits[i] = f"call {new}"
+
     # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
     cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]
     if len(cache) != 1:
@@ -544,7 +577,7 @@ def patch_asm(folder):
     head = where["loc_9308F"]
     while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
         head -= 1
-    out[head] = DRAW + POINTER + BUTTON + PARTICLE + out[head]
+    out[head] = DRAW + POINTER + BUTTON + PARTICLE + RELOAD + out[head]
     (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
 
     data = {}
