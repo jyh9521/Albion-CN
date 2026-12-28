@@ -399,6 +399,16 @@ ret
 
 """
 
+# 飞溅的粒子会自己再生出粒子，几个怪同时被打倒时能把 1000 个图像位全部占满，法术和怪物就申请不到了。
+# 用到 700 个以后不再生成新粒子，余下的留给别的动画。
+PARTICLE = """cn_new_particle:
+cmp word [loc_176D24], 700
+jb near loc_53871
+xor eax, eax
+ret
+
+"""
+
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
          "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved", "CN_SpritesFull"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
@@ -511,6 +521,12 @@ def patch_asm(folder):
     edits[copied[0]] = FALLING
     edits[kept[0]] = lines[kept[0]] + "\ncn_sprite_kept:"
 
+    sparks = [i for i in range(where["loc_9AB51"], where["loc_9ADE8"] + 100) if lines[i] == "call loc_53871"]
+    if len(sparks) != 2:
+        raise SystemExit(f"粒子：找到 {len(sparks)} 处，应为 2 处")
+    for i in sparks:
+        edits[i] = "call cn_new_particle"
+
     # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
     cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]
     if len(cache) != 1:
@@ -528,7 +544,7 @@ def patch_asm(folder):
     head = where["loc_9308F"]
     while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
         head -= 1
-    out[head] = DRAW + POINTER + BUTTON + out[head]
+    out[head] = DRAW + POINTER + BUTTON + PARTICLE + out[head]
     (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
 
     data = {}
