@@ -230,5 +230,22 @@ int main(int argc, char **argv)
         }
     fwrite(frame, 1, sizeof(frame), out);
     fclose(out);
+
+    {
+        /* 文字被盖住一阵后，画面碰巧对上一半时不得冒出残字；原样放回时要完整恢复 */
+        static uint8_t covered[360 * 240], before[360 * 240];
+        int half, different = 0;
+
+        memcpy(covered, frame, sizeof(frame));
+        memcpy(before, screen, sizeof(before));
+        for (i = 0; i < 360 * 240; i++) frame[i] = covered[i] ^ 0x55;
+        for (i = 0; i < 40; i++) CN_Compose(frame, screen, layer, palette);
+        for (i = 0; i < 360 * 240; i++) if ((i / 360 + i % 360) & 1) frame[i] = covered[i];
+        half = CN_Compose(frame, screen, layer, palette);
+        memcpy(frame, covered, sizeof(frame));
+        shown = CN_Compose(frame, screen, layer, palette);
+        for (i = 0; i < 360 * 240; i++) different += screen[i] != before[i];
+        printf("盖住后残字：%d，放回后文字层：%d，不同的像素：%d\n", half, shown, different);
+    }
     return 0;
 }

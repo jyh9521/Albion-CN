@@ -24,6 +24,8 @@
 #define SMALL_PERCENT 90
 #define SMALL_INK_PERCENT 75
 #define SURE_INK 5
+#define LOST_FRAMES 30
+#define FOUND_PERCENT 80
 
 typedef struct {
     uint32_t magic;
@@ -46,6 +48,7 @@ typedef struct {
     uint8_t solid[CELL * CELL];     /* 属于笔画的像素 */
     const uint8_t *table;           /* 弹出窗口的投影等把文字压暗时用的换色表，没有则为 NULL */
     uint8_t dark[CELL * CELL];      /* 像素被压暗的次数 */
+    uint8_t best_ink, best_back;    /* 显示期间笔画和背景最多对上过百分之几 */
 } Stamp;
 
 /* 颜色表：每种墨色 7 级，1 到 6 由字形使用 */
@@ -258,6 +261,17 @@ static int still_there(const Match *m)
         && m->dark_hit * 100 >= m->dark * SHOW_PERCENT;
 }
 
+/* 画面上的字消失一阵以后，要对得和当初差不多才算重新出现。
+ * 记录会一直留着，等弹出窗口关闭、背景放回时接着用；第一人称画面里大片同色的墙面
+ * 却可能碰巧对上一小半，冒出残缺的旧字。 */
+static int back_again(const Stamp *s, const Match *m)
+{
+    int ink = s->best_ink ? s->best_ink : 100, back = s->best_ink ? s->best_back : 100;
+
+    if (frames - s->seen <= LOST_FRAMES || main_surface(s->addr + s->y0 * s->stride + s->x0, s->stride) < 0) return 1;
+    return m->ink_hit * 10000 >= m->ink * ink * FOUND_PERCENT && m->back_hit * 10000 >= m->back * back * FOUND_PERCENT;
+}
+
 /* 标出笔画像素，返回个数。分不出笔画和阴影时，所有画过的像素都算。 */
 static int find_solid(Stamp *s)
 {
@@ -312,6 +326,7 @@ static void push_stamp(const Stamp *source)
     *s = fresh;
     s->seq = ++sequence;
     s->seen = frames;
+    s->best_ink = s->best_back = 0;
     s->live = 1;
     s->next = hash_head[hash_of(s->addr)];
     hash_head[hash_of(s->addr)] = index;
@@ -408,7 +423,7 @@ static int find_visible(const uint8_t *area, int stride, int width, int height, 
                 int k = y * CELL + x;
                 match_pixel(&match, s, k, s->addr[y * stride + x] == s->post[k] && !claimed[(size_t) (y + f.row) * width + x + f.col]);
             }
-        if (!still_there(&match)) continue;
+        if (!still_there(&match) || !back_again(s, &match)) continue;
         stamps[f.index].seen = frames;
         for (y = f.y0; y < f.y1; y++)
             for (x = f.x0; x < f.x1; x++)
@@ -929,8 +944,10 @@ int CN_Compose(const uint8_t *framebuffer, uint8_t *screen, uint32_t *layer, con
                 match_pixel(&match, s, k, v->ok[k]);
             }
         }
-        if (!still_there(&match)) continue;
+        if (!still_there(&match) || !back_again(s, &match)) continue;
         s->seen = frames;
+        if (match.ink_hit * 100 / match.ink > s->best_ink) s->best_ink = (uint8_t) (match.ink_hit * 100 / match.ink);
+        if (match.back > 0 && match.back_hit * 100 / match.back > s->best_back) s->best_back = (uint8_t) (match.back_hit * 100 / match.back);
         if (s->glyph == 0)
         {
             for (y = s->y0; y < s->y1; y++)
