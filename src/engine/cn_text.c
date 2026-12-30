@@ -305,8 +305,15 @@ static void push_stamp(const Stamp *source)
         int next = old->next;
         if (old->addr == fresh.addr && old->stride == fresh.stride && old->glyph == fresh.glyph && old->table == fresh.table && old->w == fresh.w && old->h == fresh.h)
         {
-            /* 没有先擦除就重画时，画前的像素里还是上一次的占位字 */
-            for (y = fresh.y0; y < fresh.y1; y++)
+            /* 没有先擦除就重画时，画前的像素里还是上一次的占位字。
+             * 先确认旧字真的还在：黑色背景和旧字的阴影同色，单看一个像素会误认。 */
+            int drawn;
+            Match m = { 0 };
+            for (y = fresh.y0 > old->y0 ? fresh.y0 : old->y0; y < fresh.y1 && y < old->y1; y++)
+                for (x = fresh.x0 > old->x0 ? fresh.x0 : old->x0; x < fresh.x1 && x < old->x1; x++)
+                    match_pixel(&m, old, y * CELL + x, fresh.bg[y * CELL + x] == old->post[y * CELL + x]);
+            drawn = still_there(&m);
+            for (y = fresh.y0; drawn && y < fresh.y1; y++)
                 for (x = fresh.x0; x < fresh.x1; x++)
                 {
                     int k = y * CELL + x;

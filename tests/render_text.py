@@ -61,6 +61,8 @@ def main():
         raise SystemExit("有文字没有换成清晰字形")
     if "盖住后残字：0，放回后文字层：1，不同的像素：0\n" not in report.replace("\r", ""):
         raise SystemExit("盖住的文字冒出残字，或放回后没有恢复")
+    if "黑底重写后文字层：1，混进旧背景的像素：0、0\n" not in report.replace("\r", ""):
+        raise SystemExit("黑底上重写的文字混进了旧背景")
     _, raw = draw()
     changed = sum(raw[i:i + 3] != expected[i:i + 3] for i in range(0, 1440 * 960 * 3, 3))
     print(f"旧文字擦掉后残留 {changed} 个高分辨率像素")

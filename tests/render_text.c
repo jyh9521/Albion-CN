@@ -247,5 +247,23 @@ int main(int argc, char **argv)
         for (i = 0; i < 360 * 240; i++) different += screen[i] != before[i];
         printf("盖住后残字：%d，放回后文字层：%d，不同的像素：%d\n", half, shown, different);
     }
+
+    {
+        /* 同一句话先写在花背景上，换成黑底后原处重写，再不擦除重写一遍：
+         * 旧字的阴影和黑底同色，还原出来的背景仍应全黑 */
+        int16_t line[4] = { 40, 40, 200, 20 };
+        int pass, wrong[2];
+
+        for (i = 0; i < 360 * 240; i++) frame[i] = 200 + i % 7;
+        old_text(&opm, line, 0, ink);
+        memset(frame, 192, sizeof(frame));
+        for (pass = 0; pass < 2; pass++)
+        {
+            old_text(&opm, line, 0, ink);
+            shown = CN_Compose(frame, screen, layer, palette);
+            for (i = 0, wrong[pass] = 0; i < 360 * 240; i++) wrong[pass] += screen[i] != 192;
+        }
+        printf("黑底重写后文字层：%d，混进旧背景的像素：%d、%d\n", shown, wrong[0], wrong[1]);
+    }
     return 0;
 }
