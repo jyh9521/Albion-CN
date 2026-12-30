@@ -1,6 +1,6 @@
 # Albion 简体中文汉化
 
-1995 年 Blue Byte 角色扮演游戏《阿尔比恩》（Albion）GOG 版的简体中文汉化。安装器已经做好，正在等待人工测试，还没有正式发布。
+1995 年 Blue Byte 角色扮演游戏《阿尔比恩》（Albion）GOG 版的简体中文汉化版。安装器在 [Releases](https://github.com/jyh9521/Albion-CN/releases) 下载，需要自备 GOG 版游戏。
 
 ## 做法
 
@@ -23,7 +23,7 @@
 
 ## 安装
 
-运行 `Albion-CN-Setup-<版本>.exe`。安装器会自动找到 GOG 版，也可以手动选择，然后用里面的 `game.gog` 生成一个独立的中文版文件夹，不改动 GOG 原目录。
+下载并运行 `Albion-CN-Setup-1.0.0.exe`。安装器会自动找到 GOG 版，也可以手动选择，然后用里面的 `game.gog` 生成一个独立的中文版文件夹，不改动 GOG 原目录。
 
 - 只支持 GOG 英文版 1.38，`game.gog` 与支持的版本不同时不做任何改动。
 - 默认装在 GOG 目录旁边；那里没有写入权限时，装到 `%LOCALAPPDATA%\Programs\Albion-CN`。约需 160 MB。

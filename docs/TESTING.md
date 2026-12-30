@@ -4,7 +4,7 @@
 
 ## 准备
 
-1. 用 `tools/build.py` 生成中文版文件夹，GOG 原目录不会被改动。
+1. 运行安装器，或用 `tools/build.py` 生成中文版文件夹，GOG 原目录不会被改动。
 2. 在生成的文件夹里运行 `SR-Main.exe`。它不经过 DOSBox，也不读取 GOG 版的存档。
 3. 窗口默认是 1280×960，可在 `Albion.cfg` 里改 `Display_ScaledWidth`、`Display_ScaledHeight` 和 `Display_Fullscreen`。
 
