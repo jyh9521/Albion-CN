@@ -18,6 +18,8 @@ LIMITS = {"item": texts.ITEM_NAME - 1}
 NAME_LIMIT = texts.SHEET_NAME - 1
 DISPOSITIONS = {"translated", "keep_source"}
 ROLES = {"story", "dialogue", "other"}
+# 原文写错的标记，译文按正确的写
+SOURCE_TAG_FIXES = {"event/312/8": ("{NAME}", "{NORS}")}
 REVIEWS = {"draft", "needs_review", "reviewed", "in_game_verified"}
 
 
@@ -76,7 +78,8 @@ def main():
             elif entry["source_sha256"] != catalog.digest(source):
                 problems.append(f"{key} 原文指纹不符")
             else:
-                if tokens(source) != tokens(entry["target"]):
+                fixed = source.replace(*SOURCE_TAG_FIXES[key]) if key in SOURCE_TAG_FIXES else source
+                if tokens(fixed) != tokens(entry["target"]):
                     problems.append(f"{key} 标记与原文不同")
                 try:
                     catalog.fill_words(source, entry["target"], words)

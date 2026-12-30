@@ -190,7 +190,7 @@ type	en	zh	note
 物品	battle-hammer	战锤	
 物品	Iskai knife	伊斯凯小刀	
 物品	Iskai dagger	伊斯凯匕首	
-物品	Iskai stiletto	伊斯凯锥刺短剑	
+物品	Iskai stiletto	伊斯凯锥剑	
 物品	Iskai short-sword	伊斯凯短剑	
 物品	big Iskai stiletto	大型伊斯凯锥剑	
 物品	Iskai sword	伊斯凯剑	
@@ -328,7 +328,7 @@ type	en	zh	note
 物品	drinking horn	角杯	
 物品	clay jug	陶壶	
 物品	heavy dagger	重型匕首	
-物品	metal plate	金属板	
+物品	metal plate	金属盘	
 物品	leather-bound book	皮面书	
 物品	notes	笔记	
 物品	pencil	铅笔	
@@ -510,7 +510,7 @@ type	en	zh	note
 人物	Tom Driscoll	汤姆·德里斯科尔	主角，“多伦多号”飞行员
 人物	Rainiir	赖尼尔	伊斯凯人对赖纳的称呼
 人物	Inspector Beegle	比格尔督察	绰号史努比（Beagle 谐音）
-人物	Herras-Qennikos	赫拉斯-昆尼科斯	公正议会议长
+人物	Herras-Qennikos	赫拉斯-昆尼科斯	公正议会主席
 人物	Garadd	加拉德	暴击训练师
 人物	Cingetorix	维钦托利	歌词中对维钦托利的简称
 地名	Albion	阿尔比恩	意为“白色的土地”
@@ -622,7 +622,7 @@ type	en	zh	note
 地名	Great Barrel	大酒桶	
 地名	House of the Winds	风之屋	
 地名	House of Weapons	武器之屋	
-地名	House of Useful Diversity	百用之家	
+地名	House of Useful Diversity	实用物品之屋	
 地名	House of the Enlightened Ones	开悟者之家	
 地名	Land of the Fog	迷雾之国	
 地名	Land of the Forefathers	先祖之地	
