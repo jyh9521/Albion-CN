@@ -62,11 +62,13 @@ def _curve(points):
     return np.vstack(out + [p[-2:-1]])
 
 
-def mask(size):
-    """返回 0 到 1 的字形遮罩。size 是（宽，高）。"""
+def mask(size, zoom=1, only=None):
+    """返回 0 到 1 的字形遮罩。size 是（宽，高），结果再放大 zoom 倍。only 只画其中几个字。"""
     width, height = size
     canvas = np.zeros((height * SCALE, width * SCALE), np.uint8)
-    for strokes in STROKES.values():
+    for char, strokes in STROKES.items():
+        if only and char not in only:
+            continue
         for points in strokes:
             path = _curve(points)
             path[:, 2] = np.maximum(path[:, 2], 1.5)
@@ -82,4 +84,4 @@ def mask(size):
     # “阿”的长脚末端斜切，与原字母相同
     cut = np.array([(150, 655), (212, 627), (284, 588), (340, 560), (340, 700), (150, 700)]) * SCALE
     cv2.fillPoly(canvas, [cut.astype(np.int32)], 0)
-    return cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    return cv2.resize(canvas, (round(width * zoom), round(height * zoom)), interpolation=cv2.INTER_AREA).astype(np.float32) / 255

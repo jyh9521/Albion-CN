@@ -1,0 +1,50 @@
+《阿尔比恩》简体中文汉化版：第三方组件和许可证
+
+本汉化的工具代码采用 MIT License，译文采用 CC BY-SA 4.0，源码在
+https://github.com/jyh9521/Albion-CN
+游戏本体的版权归原权利人所有。安装器不含游戏数据，中文版由玩家自己的 GOG 版生成。
+
+SR-Main.exe
+  M-HT/SR 的静态重编译程序，加入了中文显示。M-HT/SR 的源码采用 MIT License。
+  https://github.com/M-HT/SR
+
+SDL2.dll、SDL2_mixer.dll
+  zlib License，见 SDL2.txt、SDL2_mixer.txt。
+
+zlib1.dll
+  zlib License，见 zlib.txt。
+
+libWildMidi.dll
+  GNU LGPL 3.0，见 LGPL-3.0.txt 和 GPL-3.0.txt。https://github.com/Mindwerks/wildmidi
+
+libADLMIDI.dll
+  GNU LGPL 3.0，见 LGPL-3.0.txt 和 GPL-3.0.txt。https://github.com/Wohlstand/libADLMIDI
+
+scaler-hqx.dll
+  GNU LGPL 2.1，见 LGPL-2.1.txt。源码在 M-HT/SR 仓库的 scaler-plugins。
+
+scaler-xbrz.dll
+  GNU GPL 3.0，见 GPL-3.0.txt。源码在 M-HT/SR 仓库的 scaler-plugins。
+
+midi-*.dll、midi2-windows.dll
+  M-HT/SR 的音乐插件，源码在 M-HT/SR 仓库的 midi-plugins。
+
+libspeexdsp-1.dll
+  SpeexDSP，BSD 3-Clause。https://github.com/xiph/speexdsp
+
+bass.dll、bassmidi.dll
+  Un4seen Developments 的 BASS，非商业用途免费。https://www.un4seen.com/
+
+vcruntime140.dll
+  Microsoft Visual C++ 运行库，按 Visual Studio 的可再发行条款附带。
+
+以上除 SR-Main.exe 和 vcruntime140.dll 外，都取自 M-HT/SR 官方的 Windows 版 1.8.2，没有改动。
+
+字体（cnfont.dat 里的字形由下列字体生成，安装器界面用了霞鹜文楷 GB 的部分字）
+  霞鹜文楷 GB        Copyright 2022-2026 LXGW，https://github.com/lxgw/LxgwWenKaiGB
+                    Copyright 2020 The Klee Project Authors
+  缝合像素字体       Copyright 2022 TakWolf，https://github.com/TakWolf/fusion-pixel-font
+  马善政毛笔楷书     Copyright 2018 The MaShanZheng Project Authors
+  均为 SIL Open Font License 1.1，全文见 OFL-1.1-fusion-pixel.txt。
+
+安装器里的图标取自 Font Awesome Free，Fonticons, Inc.，CC BY 4.0，改了颜色。

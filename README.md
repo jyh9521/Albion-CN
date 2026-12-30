@@ -1,6 +1,6 @@
 # Albion 简体中文汉化
 
-1995 年 Blue Byte 角色扮演游戏《阿尔比恩》（Albion）GOG 版的简体中文汉化，正在制作，还没有可安装的版本。
+1995 年 Blue Byte 角色扮演游戏《阿尔比恩》（Albion）GOG 版的简体中文汉化。安装器已经做好，正在等待人工测试，还没有正式发布。
 
 ## 做法
 
@@ -20,6 +20,14 @@
 | 关键词中文、英文输入 | 代码完成，中文输入法等待人工测试 |
 | 数据打包 | 完成，写入后读回一致，自动通关验证过 |
 | 图片文字 | 重绘完成，视频已用程序自带的解码代码检查，未进游戏验证 |
+
+## 安装
+
+运行 `Albion-CN-Setup-<版本>.exe`。安装器会自动找到 GOG 版，也可以手动选择，然后用里面的 `game.gog` 生成一个独立的中文版文件夹，不改动 GOG 原目录。
+
+- 只支持 GOG 英文版 1.38，`game.gog` 与支持的版本不同时不做任何改动。
+- 默认装在 GOG 目录旁边；那里没有写入权限时，装到 `%LOCALAPPDATA%\Programs\Albion-CN`。约需 160 MB。
+- 再次运行同一个安装器可以修复或卸载，运行新版安装器可以更新。更新时保留存档、`Albion.cfg` 和 `SETUP.INI`；卸载时保留存档和被改动过的文件。
 
 ## 字体
 
@@ -68,6 +76,15 @@ python tests/test_art.py --cd original/cd --art work/art --player <play_video.ex
 
 `draw_art.py` 需要 ffmpeg 和 Python 的 numpy、opencv-python、Pillow，约两分钟。`play_video.exe` 由 `tests/play_video.c` 和 SR 的 `smack.c` 编译得到。
 
+生成安装器需要 Visual Studio 的 C++ 生成工具，以及 Python 的 fonttools：
+
+```
+python tools/build_installer.py --game <GOG 目录> --runtime <程序文件目录> --art work/art --font LXGWWenKaiGB-Medium.ttf --version 1.0.0
+python tests/test_installer.py --setup dist/Albion-CN-Setup-1.0.0.exe --game <GOG 目录> --work <空目录>
+```
+
+安装包里没有原版文件：和光盘相同的文件只记名称和校验值，文本和图片存差异，视频只存改过的像素，安装时再合成并逐个核对 SHA-256。安装器界面和发布图里的标题由 `tools/title_layers.py` 从玩家自己的文件重绘，发布图用 `tools/draw_cover.py` 生成。
+
 生成的是独立文件夹，不改动 GOG 原目录。进游戏后按 [`docs/TESTING.md`](docs/TESTING.md) 逐项核对。
 
 ## 图片文字
@@ -83,3 +100,7 @@ python tests/test_art.py --cd original/cd --art work/art --player <play_video.ex
 | `MAIN.EXE` 内的按钮 | 角色画面的“EXIT” | 游戏启动时把字母补成按钮底色，再写“退出”，普通、按下、选中三种状态都处理 |
 
 片头标题上的红光、水球光效和移动轨迹保持原样，只替换标题本身。视频的调色板和声音数据不变。
+
+## 许可证
+
+工具代码采用 [MIT License](LICENSE)，译文采用 [CC BY-SA 4.0](LICENSE-translations.md)。随安装器附带的第三方组件见 [`src/installer/licenses/第三方组件.txt`](src/installer/licenses/第三方组件.txt)。游戏本体及相关素材的版权归各自权利人所有。

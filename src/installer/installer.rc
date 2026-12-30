@@ -1,0 +1,39 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "resource.h"
+#include "version.h"
+
+IDI_MAIN ICON "installer.ico"
+1 24 "installer.manifest"
+IDR_INDEX RCDATA "index.txt"
+IDR_DATA RCDATA "data.bin"
+IDR_BACKDROP RCDATA "backdrop.jpg"
+IDR_FONT RCDATA "menu.ttf"
+IDR_BUTTON RCDATA "button.png"
+IDR_BUTTON_LIT RCDATA "button_lit.png"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "jyh9521"
+            VALUE "Comments", "Icons: Font Awesome Free by Fonticons, Inc., CC BY 4.0, recoloured"
+            VALUE "FileDescription", "《阿尔比恩》简体中文汉化版安装器"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "Albion-CN-Setup"
+            VALUE "OriginalFilename", "Albion-CN-Setup.exe"
+            VALUE "ProductName", "《阿尔比恩》简体中文汉化版"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

@@ -161,25 +161,26 @@ def _leg(texture, shape):
         texture[y, x] = cv2.remap(texture[row:row + 1], column, np.zeros_like(column), cv2.INTER_LINEAR)[0]
 
 
-def _paint(background, texture, shape):
-    """给字上纹理、立体明暗和白色辉光，并补上眼睛左缘原来被字母挡住的亮边。"""
+def paint(background, texture, shape, zoom=1):
+    """给字上纹理、立体明暗和白色辉光，并补上眼睛左缘原来被字母挡住的亮边。三张图都已放大 zoom 倍。"""
     solid = (shape > 0.5).astype(np.uint8)
-    depth = cv2.distanceTransform(solid, cv2.DIST_L2, 5)
-    away = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)
-    y, x = np.indices(shape.shape).astype(np.float32)
+    depth = cv2.distanceTransform(solid, cv2.DIST_L2, 5) / zoom
+    away = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5) / zoom
+    y, x = np.indices(shape.shape).astype(np.float32) / zoom
     rim = (np.sqrt(((x - 737) / 258) ** 2 + ((y - 349) / 178) ** 2) - 1) * 215
     shine = (np.exp(-(rim / 3.5) ** 2) * 0.85 + np.where(rim < 0, np.exp(-np.abs(rim) / 9) * 0.35, 0)
              + np.where(rim > 0, np.exp(-np.abs(rim) / 5) * 0.4, 0)).clip(0, 1)
     shine = np.where((x < 560) & (y > 225) & (y < 455), shine, 0).astype(np.float32)
-    shine = cv2.GaussianBlur(shine, (0, 0), 1.2)[..., None]
+    shine = cv2.GaussianBlur(shine, (0, 0), 1.2 * zoom)[..., None]
     out = background * (1 - shine) + shine * np.array([225, 235, 245])
     glow = np.interp(away, [0, 1, 2, 3, 4, 5, 6, 8, 10, 13], [1, 0.95, 0.85, 0.7, 0.55, 0.4, 0.29, 0.15, 0.06, 0])[..., None]
     out = out * (1 - glow) + glow * np.array([240, 242, 240])
 
-    slope = cv2.GaussianBlur(depth, (0, 0), 2.5)
+    slope = cv2.GaussianBlur(depth, (0, 0), 2.5 * zoom) * zoom
     dx, dy = cv2.Sobel(slope, cv2.CV_32F, 1, 0), cv2.Sobel(slope, cv2.CV_32F, 0, 1)
     light = (dx * 0.92 + dy * 0.38) / (np.sqrt(dx ** 2 + dy ** 2) + 1e-3)  # 光从左上来
-    width = np.clip(cv2.dilate(depth, np.ones((25, 25))) / 14, 0.55, 1)
+    reach = round(12 * zoom) * 2 + 1
+    width = np.clip(cv2.dilate(depth, np.ones((reach, reach))) / 14, 0.55, 1)
     face = texture.astype(np.float32)
     face *= (1 - np.clip(-light, 0, 1) * np.interp(depth, [0, 3, 7, 12], [0.82, 0.6, 0.25, 0]))[..., None]
     face *= np.interp(depth, [0, 1.5, 3], [0.7, 0.9, 1])[..., None]
@@ -188,8 +189,8 @@ def _paint(background, texture, shape):
     return (out * (1 - shape[..., None]) + face * shape[..., None]).clip(0, 255).astype(np.uint8)
 
 
-def draw(pictures, credits):
-    """返回（原标题画布，中文标题画布）。pictures 是 {编号: RGB 图}，credits 是片尾视频。"""
+def layers(pictures, credits):
+    """返回（原标题画布，擦掉字母的画布，字里的森林纹理，中文字形）。pictures 是 {编号: RGB 图}，credits 是片尾视频。"""
     old = mosaic(pictures, credits)
     shape = title_glyphs.mask(SIZE)
     behind, texture = _jobs(old, letters(old), shape)
@@ -201,7 +202,13 @@ def draw(pictures, credits):
         for (left, right, first), image in grown:
             forest[215:460, left:right] = image[:, left - first:right - first]
     _leg(forest, shape)
-    return old, _paint(background.astype(np.float32), forest, shape)
+    return old, background, forest, shape
+
+
+def draw(pictures, credits):
+    """返回（原标题画布，中文标题画布）。"""
+    old, background, forest, shape = layers(pictures, credits)
+    return old, paint(background.astype(np.float32), forest, shape)
 
 
 def nearest(colors, palette, allowed=None):
