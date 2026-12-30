@@ -18,9 +18,20 @@ BOM = b"\xef\xbb\xbf"
 C_PATCHES = {
 "Albion-timer.c": [
 ("        Game_TimerTick++;\n", """#if defined(CN_AUTOTEST)
-        { extern int CN_TestSpeed; Game_TimerTick += CN_TestSpeed - 1; }
+        if (!CN_TestSpeed) continue;    /* 倍数为 0 就是暂停 */
+        Game_TimerTick += CN_TestSpeed - 1;
 #endif
         Game_TimerTick++;
+"""),
+("void CCALL Game_RunTimer(void)\n{\n", """#if defined(CN_AUTOTEST)
+extern int CN_TestSpeed;
+#endif
+
+void CCALL Game_RunTimer(void)
+{
+#if defined(CN_AUTOTEST)
+    while (!CN_TestSpeed && !Thread_Exit) SDL_Delay(1);
+#endif
 """),
 ],
 "Albion-BBOPM.c": [
@@ -435,6 +446,63 @@ jmp loc_48670
 
 """
 
+# 登记表给每份资源记使用次数，但只留了一个字节，到 255 就不再往上加，归还时却照样减。
+# 大范围法术能让三百来个粒子共用一张图，还回 255 个以后，图在仍有粒子使用时就被清掉，战斗随即报错退出。
+# 超出 255 的次数另记一份，归还时先扣这一份。登记表每项 17 字节，共 400 项。eax 是登记项的地址。
+USES = """cn_extra_uses_of:
+push edx
+push ecx
+sub eax, loc_1871A8
+cmp eax, 6800
+jae short cn_extra_uses_none
+xor edx, edx
+mov ecx, 17
+div ecx
+lea eax, [eax*4+cn_extra_uses]
+pop ecx
+pop edx
+ret
+cn_extra_uses_none:
+xor eax, eax
+pop ecx
+pop edx
+ret
+
+cn_extra_uses_add:
+push eax
+call cn_extra_uses_of
+test eax, eax
+jz short cn_extra_uses_add_end
+inc dword [eax]
+cn_extra_uses_add_end:
+pop eax
+ret
+
+cn_extra_uses_clear:
+push eax
+call cn_extra_uses_of
+test eax, eax
+jz short cn_extra_uses_clear_end
+mov dword [eax], 0x0
+cn_extra_uses_clear_end:
+pop eax
+ret
+
+cn_extra_uses_take:
+push eax
+call cn_extra_uses_of
+test eax, eax
+jz short cn_extra_uses_take_end
+cmp dword [eax], 0x0
+jz short cn_extra_uses_take_end
+dec dword [eax]
+or eax, eax
+cn_extra_uses_take_end:
+pop eax
+ret
+
+"""
+
 NAMES = ["CN_Char", "CN_Advance", "CN_Break", "CN_GlyphBegin", "CN_GlyphEnd", "CN_Alias", "CN_Backspace", "CN_InputFits",
          "CN_Shade", "CN_Button", "CN_PointerDraw", "CN_PointerHide", "CN_PointerMoved", "CN_SpritesFull"]
 SMALL_FONTS = ["loc_13F5D3", "loc_13F5F9", "loc_13F691", "loc_13F6B7"]
@@ -560,6 +628,30 @@ def patch_asm(folder):
         for i in loads:
             edits[i] = f"call {new}"
 
+    # 战斗中发疯或惊慌的人由游戏代为行动。怪物恢复后会取消代管，队员却没有取消，
+    # 喂过治疯药以后仍整场不执行命令。这里让队员走怪物那条取消代管的路。
+    cured = next(i for i in range(where["loc_4B3BA"], where["loc_4B3F0"]) if lines[i].startswith("jz short "))
+    if lines[cured] != "jz short loc_4B3F0":
+        raise SystemExit("解除代管：原代码不符")
+    edits[cured] = "jz near loc_4B445"
+
+    full = [i for i in range(where["loc_82E93"], where["loc_82EF3"]) if lines[i] == "cmp eax, 0xff"]
+    fresh = [i for i, line in enumerate(lines) if line == "mov byte [eax+0x3], 0x1"]
+    given = [i for i in range(where["loc_8BC7D"], where["loc_8BD10"]) if lines[i] == "mov al, [eax+0x3]"]
+    if len(full) != 1 or len(fresh) != 2 or len(given) != 1:
+        raise SystemExit(f"使用次数：找到 {len(full)}、{len(fresh)}、{len(given)} 处，应为 1、2、1 处")
+    edits[full[0]] = """cmp eax, 0xff
+jnz short cn_use_counted
+mov eax, [ebp-0xc]
+call cn_extra_uses_add
+cmp eax, eax
+cn_use_counted:"""
+    for i in fresh:
+        edits[i] = lines[i] + "\ncall cn_extra_uses_clear"
+    edits[given[0]] = "call cn_extra_uses_take\njnz near loc_8BD6B\n" + lines[given[0]]
+    for i in full + fresh + given:
+        near.update(range(i - 200, i + 200))
+
     # 文字框会把每行先画进缓存图再贴到屏幕，清晰字形跟不过去，改为直接画在屏幕上
     cache = [i for i, line in enumerate(lines) if line == "mov word [loc_140248], 0x1"]
     if len(cache) != 1:
@@ -577,7 +669,7 @@ def patch_asm(folder):
     head = where["loc_9308F"]
     while not (out[head].startswith("loc_") and lines[head + 1].startswith("push dword") and "CHK" in lines[head + 2]):
         head -= 1
-    out[head] = DRAW + POINTER + BUTTON + PARTICLE + RELOAD + out[head]
+    out[head] = DRAW + POINTER + BUTTON + PARTICLE + RELOAD + USES + out[head]
     (folder / "seg01.inc").write_text("\n".join(out), "latin1", newline="\n")
 
     data = {}
@@ -591,6 +683,11 @@ def patch_asm(folder):
             raise SystemExit(f"{name}：行距应为 db 1，实际是 {rows[8]}")
         rows[8] = f"db {LINE_GAP}"
         data["seg07.inc"] = head + f"\n{name}:\n" + "\n".join(rows)
+    # 主内存池上限由 7,000,000 字节加大到 14,000,000：不退出游戏连续玩很久后，
+    # 原上限会在进入战斗、载入怪物图像时用满，而申请失败后原代码仍往空指针写，程序随即退出
+    data["seg07.inc"] = replace_once(data["seg07.inc"], "\nloc_1344D5:\ndb 192\ndb 207\ndb 106\ndb 0\n",
+                                     "\nloc_1344D5:\ndb 128\ndb 159\ndb 213\ndb 0\n", "内存池上限")
+    data["seg09.inc"] = data["seg09.inc"].rstrip("\n") + "\ncn_extra_uses:\nresb 1600\n"
     for name in DATA:
         seg = next(s for s, t in data.items() if f"\n{name}:\n" in t)
         data[seg] = replace_once(data[seg], f"\n{name}:\n", f"\n{name}:\n_{name}:\n", seg)

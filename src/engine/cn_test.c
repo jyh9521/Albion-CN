@@ -73,7 +73,7 @@ extern uint16_t loc_153B32[];
 extern int32_t loc_14A480, loc_14A486, loc_14A48C;
 
 static struct { int on, face, map, x, y, dir, off, bx, by, bdir; uint32_t moved; } walk;
-static uint8_t flow[65538];     /* 列 + 行 * 256；0 终点，1 至 4 上右下左。最后两字节是第一人称地图的行数（俯视图为 0）和每格边长除以 256 */
+static uint8_t flow[65538];     /* 列 + 行 * 256；0 终点，1 至 4 上右下左。最后两字节是第一人称地图的行数（俯视图为 0）和每格边长除以 128 */
 
 /* 第一人称视角：朝下一格的中心转身、前进 */
 static int walk_turn(int dir)
@@ -85,7 +85,7 @@ static int walk_turn(int dir)
     if (dir)
     {
         double x = walk.x + (dir == 2) - (dir == 4) - 0.5, y = walk.y + (dir == 3) - (dir == 1) - 0.5;
-        double size = 65536.0 * 256 * (flow[65537] ? flow[65537] : 2);
+        double size = 65536.0 * 128 * (flow[65537] ? flow[65537] : 4);
         /* 大地图的坐标会超过有符号数的范围 */
         double dx = x - (uint32_t) loc_14A480 / size, dy = y - (flow[65536] - (uint32_t) loc_14A486 / size);
 
@@ -172,6 +172,7 @@ void CN_TestUpdate(void)
     static char line[256], word[16], rest[240];
     uint32_t now = SDL_GetTicks();
     int x = 0, y = 0, right;
+    static FILE *commands;
     FILE *in;
 
     if (shot[0] != 0 && now - shot_time > 4000)
@@ -186,16 +187,12 @@ void CN_TestUpdate(void)
     if (step == 0)
     {
         next_time = now + 5;
-        in = fopen("test.cmd", "rb");
-        if (in == NULL) return;
-        fseek(in, offset, SEEK_SET);
-        if (fgets(line, sizeof(line), in) == NULL || strchr(line, '\n') == NULL)
-        {
-            fclose(in);
-            return;
-        }
-        offset = ftell(in);
-        fclose(in);
+        /* 一直开着：每次重新打开都会被安全扫描拖慢近半秒 */
+        if (commands == NULL) commands = fopen("test.cmd", "rb");
+        if (commands == NULL) return;
+        fseek(commands, offset, SEEK_SET);
+        if (fgets(line, sizeof(line), commands) == NULL || strchr(line, '\n') == NULL) return;
+        offset = ftell(commands);
         line[strcspn(line, "\r\n")] = 0;
         word[0] = rest[0] = 0;
         sscanf(line, "%15s %239[^\n]", word, rest);
